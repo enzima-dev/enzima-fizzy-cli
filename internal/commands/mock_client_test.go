@@ -27,6 +27,9 @@ type MockClient struct {
 	// Path-based GET response routing (checked before GetResponse)
 	getPathResponses map[string]*client.APIResponse
 
+	// Path-based errors for any method (checked before the method-wide errors)
+	pathErrors map[string]error
+
 	// Errors to return for each method
 	GetError               error
 	PostError              error
@@ -138,8 +141,20 @@ func (m *MockClient) OnGet(path string, resp *client.APIResponse) *MockClient {
 	return m
 }
 
+// OnError makes every request to path fail with err, whatever the method.
+func (m *MockClient) OnError(path string, err error) *MockClient {
+	if m.pathErrors == nil {
+		m.pathErrors = make(map[string]error)
+	}
+	m.pathErrors[path] = err
+	return m
+}
+
 func (m *MockClient) Post(path string, body any) (*client.APIResponse, error) {
 	m.PostCalls = append(m.PostCalls, MockCall{Path: path, Body: body})
+	if err := m.pathErrors[path]; err != nil {
+		return nil, err
+	}
 	if m.PostError != nil {
 		return nil, m.PostError
 	}
@@ -148,6 +163,9 @@ func (m *MockClient) Post(path string, body any) (*client.APIResponse, error) {
 
 func (m *MockClient) Patch(path string, body any) (*client.APIResponse, error) {
 	m.PatchCalls = append(m.PatchCalls, MockCall{Path: path, Body: body})
+	if err := m.pathErrors[path]; err != nil {
+		return nil, err
+	}
 	if m.PatchError != nil {
 		return nil, m.PatchError
 	}

@@ -268,7 +268,7 @@ func Execute() {
 		if isHumanOutput() {
 			printHumanError(cmd, e)
 		} else {
-			_ = out.Err(e)
+			_ = out.Err(e, errorMeta(e))
 		}
 		os.Exit(e.ExitCode())
 	}
@@ -478,6 +478,7 @@ func initSDK(cmd *cobra.Command, apiURL, token, account string) (initErr error) 
 	}
 	var opts []fizzy.ClientOption
 	opts = append(opts, fizzy.WithUserAgent("fizzy-cli/"+cmd.Root().Version))
+	opts = append(opts, fizzy.WithTransport(newRetryTransport(newHTTPTransport())))
 	if cfgVerbose {
 		opts = append(opts, fizzy.WithHooks(fizzy.NewSlogHooks(slog.New(slog.NewTextHandler(os.Stderr, nil)))))
 	}

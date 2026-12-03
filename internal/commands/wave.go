@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/basecamp/fizzy-cli/internal/errors"
+	fizzy "github.com/basecamp/fizzy-sdk/go/pkg/fizzy"
 	"github.com/spf13/cobra"
 )
 
@@ -15,7 +16,10 @@ var waveCmd = &cobra.Command{
 }
 
 // Lifecycle order matters: --next walks this list.
-var wavePhases = []string{"discovery", "design", "prototype", "validation", "setup", "evolution"}
+var wavePhases = []string{"discovery", "design", "prototype", "validation", "setup", "evolution", "done"}
+
+// The phase a wave goes back to when it is reopened.
+const waveReopenPhase = "evolution"
 
 func wavesPath(boardID string) string {
 	return fmt.Sprintf("/boards/%s/waves", boardID)
@@ -48,6 +52,10 @@ var waveListCmd = &cobra.Command{
 		}
 
 		items := normalizeAny(resp.Data)
+		if err := ensureItemsOnBoard(items, boardID); err != nil {
+			return err
+		}
+
 		breadcrumbs := []Breadcrumb{
 			breadcrumb("show", fmt.Sprintf("fizzy wave show <id> --board %s", boardID), "View wave"),
 			breadcrumb("create", fmt.Sprintf("fizzy wave create --board %s --name \"name\"", boardID), "Create wave"),
@@ -96,9 +104,10 @@ var waveShowCmd = &cobra.Command{
 
 // Shared wave create/update attribute flags
 type waveAttrs struct {
-	name, description, color, owner, start, target, phase string
-	epics                                                 []string
-	noEpics                                               bool
+	name, description, color, owner, phase string
+	start, target                          dateAttr
+	epics                                  []string
+	noEpics                                bool
 }
 
 func (a waveAttrs) body() (map[string]any, error) {
@@ -113,11 +122,11 @@ func (a waveAttrs) body() (map[string]any, error) {
 	if a.owner != "" {
 		body["owner_id"] = a.owner
 	}
-	if a.start != "" {
-		body["start_date"] = a.start
+	if err := a.start.apply(body, "start_date", "start"); err != nil {
+		return nil, err
 	}
-	if a.target != "" {
-		body["target_date"] = a.target
+	if err := a.target.apply(body, "target_date", "target"); err != nil {
+		return nil, err
 	}
 
 	color, err := normalizeColumnColor(a.color)
@@ -315,9 +324,9 @@ var wavePhaseCmd = &cobra.Command{
 			return err
 		}
 
-		resp, err := getSDK().Patch(cmd.Context(), wavePath(boardID, waveID)+"/phase.json", map[string]any{"phase": phase})
+		resp, err := setWavePhase(cmd, boardID, waveID, phase)
 		if err != nil {
-			return convertSDKError(err)
+			return err
 		}
 
 		breadcrumbs := []Breadcrumb{
@@ -332,6 +341,66 @@ var wavePhaseCmd = &cobra.Command{
 		printMutation(result, "", breadcrumbs)
 		return nil
 	},
+}
+
+// Wave close / reopen flags
+var waveCloseBoard string
+var waveReopenBoard string
+
+var waveCloseCmd = &cobra.Command{
+	Use:   "close WAVE_ID",
+	Short: "Close a wave",
+	Long:  "Moves a wave to the done phase, which counts it as completed whatever its cards say.",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runWavePhaseShortcut(cmd, waveCloseBoard, args[0], "done")
+	},
+}
+
+var waveReopenCmd = &cobra.Command{
+	Use:   "reopen WAVE_ID",
+	Short: "Reopen a closed wave",
+	Long:  "Moves a done wave back to the " + waveReopenPhase + " phase.",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runWavePhaseShortcut(cmd, waveReopenBoard, args[0], waveReopenPhase)
+	},
+}
+
+func runWavePhaseShortcut(cmd *cobra.Command, board, waveID, phase string) error {
+	if err := requireAuthAndAccount(); err != nil {
+		return err
+	}
+
+	boardID, err := requireBoard(board)
+	if err != nil {
+		return err
+	}
+
+	resp, err := setWavePhase(cmd, boardID, waveID, phase)
+	if err != nil {
+		return err
+	}
+
+	breadcrumbs := []Breadcrumb{
+		breadcrumb("show", fmt.Sprintf("fizzy wave show %s --board %s", waveID, boardID), "View wave"),
+		breadcrumb("waves", fmt.Sprintf("fizzy wave list --board %s", boardID), "List waves"),
+	}
+
+	result := normalizeAny(resp.Data)
+	if result == nil {
+		result = map[string]any{"phase": phase}
+	}
+	printMutation(result, "", breadcrumbs)
+	return nil
+}
+
+func setWavePhase(cmd *cobra.Command, boardID, waveID, phase string) (*fizzy.Response, error) {
+	resp, err := getSDK().Patch(cmd.Context(), wavePath(boardID, waveID)+"/phase.json", map[string]any{"phase": phase})
+	if err != nil {
+		return nil, convertSDKError(err)
+	}
+	return resp, nil
 }
 
 func nextWavePhase(cmd *cobra.Command, boardID, waveID string) (string, error) {
@@ -361,9 +430,9 @@ func addWaveAttrFlags(cmd *cobra.Command, attrs *waveAttrs, nameUsage string) {
 	cmd.Flags().StringVar(&attrs.description, "description", "", "Wave goal / description")
 	cmd.Flags().StringVar(&attrs.color, "color", "", "Wave color ("+columnColorNamesHelp+")")
 	cmd.Flags().StringVar(&attrs.owner, "owner", "", "Owner user ID")
-	cmd.Flags().StringVar(&attrs.start, "start", "", "Start date (YYYY-MM-DD)")
-	cmd.Flags().StringVar(&attrs.target, "target", "", "Target date (YYYY-MM-DD)")
-	cmd.Flags().StringVar(&attrs.phase, "phase", "", "Phase (discovery, design, prototype, validation, setup, evolution)")
+	addDateFlags(cmd, &attrs.start, "start", "Start date (YYYY-MM-DD)")
+	addDateFlags(cmd, &attrs.target, "target", "Target date (YYYY-MM-DD)")
+	cmd.Flags().StringVar(&attrs.phase, "phase", "", "Phase (discovery, design, prototype, validation, setup, evolution, done)")
 	cmd.Flags().StringSliceVar(&attrs.epics, "epic", nil, "Epic ID to put in the wave (repeatable or comma-separated)")
 	cmd.Flags().BoolVar(&attrs.noEpics, "no-epics", false, "Remove all epics from the wave")
 }
@@ -392,4 +461,10 @@ func init() {
 	wavePhaseCmd.Flags().StringVar(&wavePhaseSet, "set", "", "Phase to set")
 	wavePhaseCmd.Flags().BoolVar(&wavePhaseNext, "next", false, "Move to the next phase")
 	waveCmd.AddCommand(wavePhaseCmd)
+
+	waveCloseCmd.Flags().StringVar(&waveCloseBoard, "board", "", "Board ID (required)")
+	waveCmd.AddCommand(waveCloseCmd)
+
+	waveReopenCmd.Flags().StringVar(&waveReopenBoard, "board", "", "Board ID (required)")
+	waveCmd.AddCommand(waveReopenCmd)
 }

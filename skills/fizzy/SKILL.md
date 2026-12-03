@@ -603,6 +603,7 @@ fizzy card create --board ID --title "Title" [flags]
   --created-at TIMESTAMP               # Custom created_at
   --type feature|bug|chore             # Card type (enzima fork)
   --epic EPIC_ID                       # Put the card in an epic (enzima fork)
+  --due YYYY-MM-DD                     # Card's own deadline (enzima fork)
 
 fizzy card update CARD_NUMBER [flags]
   --title "Title"
@@ -613,6 +614,7 @@ fizzy card update CARD_NUMBER [flags]
   --created-at TIMESTAMP
   --type feature|bug|chore
   --epic EPIC_ID                       # Clear with: fizzy epic remove-card --card N
+  --due YYYY-MM-DD | --no-due          # Set or clear the card's deadline (enzima fork)
 
 fizzy card delete CARD_NUMBER
 ```
@@ -620,7 +622,7 @@ fizzy card delete CARD_NUMBER
 #### Status Changes
 
 ```bash
-fizzy card close CARD_NUMBER           # Close card (sets closed: true)
+fizzy card close CARD_NUMBER...        # Close cards (sets closed: true); `close 1 2 3` or `close 1,2,3`
 fizzy card reopen CARD_NUMBER          # Reopen closed card
 fizzy card postpone CARD_NUMBER        # Move to Not Now lane
 fizzy card untriage CARD_NUMBER        # Remove from column, back to triage
@@ -640,8 +642,12 @@ fizzy card position CARD_NUMBER --top         # Reorder within its column (enzim
 fizzy card position CARD_NUMBER --after N     #   --top, --bottom, --before N, --after N (N = card number, same column)
 fizzy card move CARD_NUMBER --to BOARD_ID     # Move card to a different board
 fizzy card assign CARD_NUMBER --user ID       # Toggle user assignment
+fizzy card assign CARD_NUMBER --user ID --add # Idempotent: assign only if not assigned (--remove for the reverse)
 fizzy card self-assign CARD_NUMBER            # Toggle current user's assignment
 fizzy card tag CARD_NUMBER --tag "name"       # Toggle tag (creates tag if needed)
+fizzy card tag CARD_NUMBER --tag "name" --add # Idempotent: tag only if missing (--remove for the reverse)
+fizzy card block CARD_NUMBER [--reason TEXT]  # Waiting on the client: out of the overdue count (enzima fork)
+fizzy card unblock CARD_NUMBER
 fizzy card watch CARD_NUMBER                  # Subscribe to notifications
 fizzy card unwatch CARD_NUMBER                # Unsubscribe
 fizzy card pin CARD_NUMBER                    # Pin card for quick access
@@ -686,18 +692,27 @@ fizzy epic list --board ID
 fizzy epic show EPIC_ID --board ID
 fizzy epic create --board ID --name "Name" [--description TEXT] [--color NAME] [--owner USER_ID] \
   [--start YYYY-MM-DD] [--target YYYY-MM-DD] [--status not_started|in_progress|completed] [--wave WAVE_ID]
-fizzy epic update EPIC_ID --board ID [same flags] [--no-wave]   # --no-wave takes it out of its wave
+fizzy epic update EPIC_ID... --board ID [same flags] [--no-wave] # several IDs get the same changes
+  [--no-start] [--no-target]                                     # clear dates ("sem prazo")
 fizzy epic delete EPIC_ID --board ID                             # cards stay, just unlinked
 fizzy epic cards EPIC_ID --board ID [--page N] [--all]
-fizzy epic add-card EPIC_ID --board ID --card NUMBER             # replaces the card's current epic
-fizzy epic remove-card --card NUMBER
+fizzy epic add-card EPIC_ID --board ID --card 1,2,3              # replaces the cards' current epic
+fizzy epic remove-card --card 1,2,3
+fizzy epic block EPIC_ID --board ID [--reason TEXT]              # waiting on the client
+fizzy epic unblock EPIC_ID --board ID
 ```
+
+Status fields: `effective_status` is what the UI shows — `completed` when the epic was marked
+completed by hand or all its cards are closed. `schedule_status` is `blocked`, `overdue` (past
+`target_date` or holding an overdue card), `behind`, `on_track` or null (completed, no deadline).
+Multi-ID commands keep going past failures and print one `{id, ok, error}` row per ID.
 
 ### Waves (Enzima fork)
 
 Waves sit above epics (Project › Wave › Epic › Card): overlapping development cycles with a
-manual phase. Phases, in order: `discovery`, `design`, `prototype`, `validation`, `setup`, `evolution`.
-Progress is derived from the cards of the wave's epics.
+manual phase. Phases, in order: `discovery`, `design`, `prototype`, `validation`, `setup`, `evolution`, `done`.
+Progress is derived from the cards of the wave's epics. A wave is completed in the `done` phase or
+when every epic in it is completed.
 
 ```bash
 fizzy wave list --board ID
@@ -708,6 +723,9 @@ fizzy wave update WAVE_ID --board ID [same flags] [--no-epics]  # --epic REPLACE
 fizzy wave delete WAVE_ID --board ID                             # epics stay, just without a wave
 fizzy wave phase WAVE_ID --board ID --next                       # advance one phase
 fizzy wave phase WAVE_ID --board ID --set validation
+fizzy wave close WAVE_ID --board ID                              # phase done
+fizzy wave reopen WAVE_ID --board ID                             # back to evolution
+fizzy wave update WAVE_ID --board ID --no-target                 # no deadline
 ```
 
 ### Comments

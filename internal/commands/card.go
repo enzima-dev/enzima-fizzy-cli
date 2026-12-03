@@ -207,20 +207,15 @@ var cardShowCmd = &cobra.Command{
 
 		cardNumber := args[0]
 
-		data, _, err := getSDK().Cards().Get(cmd.Context(), cardNumber)
+		card, err := fetchCard(cmd, cardNumber)
 		if err != nil {
-			return convertSDKError(err)
+			return err
 		}
 
-		items := normalizeAny(data)
+		var items any = card
 
 		// Build summary
-		summary := fmt.Sprintf("Card #%s", cardNumber)
-		if card, ok := items.(map[string]any); ok {
-			if title, ok := card["title"].(string); ok {
-				summary = fmt.Sprintf("Card #%s: %s", cardNumber, title)
-			}
-		}
+		summary := cardShowSummary(cardNumber, items)
 
 		// Build breadcrumbs
 		breadcrumbs := []Breadcrumb{
@@ -235,6 +230,26 @@ var cardShowCmd = &cobra.Command{
 	},
 }
 
+// cardShowSummary names the card, flags untitled drafts and adds the epic.
+func cardShowSummary(cardNumber string, items any) string {
+	summary := fmt.Sprintf("Card #%s", cardNumber)
+	card, ok := items.(map[string]any)
+	if !ok {
+		return summary
+	}
+
+	if title, ok := card["title"].(string); ok && title != "" {
+		summary = fmt.Sprintf("Card #%s: %s", cardNumber, title)
+	} else if card["status"] == "drafted" {
+		summary = fmt.Sprintf("Card #%s (untitled draft)", cardNumber)
+	}
+
+	if epic, ok := card["epic"].(map[string]any); ok {
+		summary += fmt.Sprintf(" · Epic: %v", epic["name"])
+	}
+	return summary
+}
+
 // Card create flags
 var cardCreateBoard string
 var cardCreateTitle string
@@ -245,6 +260,7 @@ var cardCreateImage string
 var cardCreateCreatedAt string
 var cardCreateType string
 var cardCreateEpic string
+var cardCreateDue dateAttr
 
 var cardCreateCmd = &cobra.Command{
 	Use:   "create",
@@ -262,7 +278,7 @@ var cardCreateCmd = &cobra.Command{
 		if cardCreateTitle == "" {
 			return newRequiredFlagError("title")
 		}
-		classification, err := cardClassification(cardCreateType, cardCreateEpic)
+		classification, err := cardClassification(cardCreateType, cardCreateEpic, cardCreateDue)
 		if err != nil {
 			return err
 		}
@@ -355,6 +371,7 @@ var cardUpdateImage string
 var cardUpdateCreatedAt string
 var cardUpdateType string
 var cardUpdateEpic string
+var cardUpdateDue dateAttr
 
 var cardUpdateCmd = &cobra.Command{
 	Use:   "update CARD_NUMBER",
@@ -368,7 +385,7 @@ var cardUpdateCmd = &cobra.Command{
 
 		cardNumber := args[0]
 
-		classification, err := cardClassification(cardUpdateType, cardUpdateEpic)
+		classification, err := cardClassification(cardUpdateType, cardUpdateEpic, cardUpdateDue)
 		if err != nil {
 			return err
 		}
@@ -440,9 +457,12 @@ var cardUpdateCmd = &cobra.Command{
 
 var cardTypes = []string{"feature", "bug", "chore"}
 
-// cardClassification builds the card_type/epic_id attributes the SDK requests don't carry.
-func cardClassification(cardType, epicID string) (map[string]any, error) {
+// cardClassification builds the card_type/epic_id/due_on attributes the SDK requests don't carry.
+func cardClassification(cardType, epicID string, due dateAttr) (map[string]any, error) {
 	fields := map[string]any{}
+	if err := due.apply(fields, "due_on", "due"); err != nil {
+		return nil, err
+	}
 	if cardType != "" {
 		if !slices.Contains(cardTypes, cardType) {
 			return nil, errors.NewInvalidArgsError("--type must be one of: " + strings.Join(cardTypes, ", "))
@@ -495,30 +515,36 @@ var cardDeleteCmd = &cobra.Command{
 }
 
 var cardCloseCmd = &cobra.Command{
-	Use:   "close CARD_NUMBER",
-	Short: "Close a card",
-	Long:  "Closes a card.",
-	Args:  cobra.ExactArgs(1),
+	Use:   "close CARD_NUMBER...",
+	Short: "Close one or more cards",
+	Long:  "Closes cards. Pass several numbers, space- or comma-separated; failures don't stop the rest.",
+	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
 
-		cardNumber := args[0]
-
-		_, err := getSDK().Cards().Close(cmd.Context(), cardNumber)
+		cardNumbers, err := splitIDs(args)
 		if err != nil {
+			return err
+		}
+
+		results, batchErr := runBatch(cardNumbers, func(cardNumber string) error {
+			_, err := getSDK().Cards().Close(cmd.Context(), cardNumber)
 			return convertSDKError(err)
+		})
+		if len(cardNumbers) == 1 && batchErr != nil {
+			return batchSingleError(results)
 		}
 
 		// Build breadcrumbs
 		breadcrumbs := []Breadcrumb{
-			breadcrumb("reopen", fmt.Sprintf("fizzy card reopen %s", cardNumber), "Reopen card"),
-			breadcrumb("show", fmt.Sprintf("fizzy card show %s", cardNumber), "View card"),
+			breadcrumb("reopen", fmt.Sprintf("fizzy card reopen %s", cardNumbers[0]), "Reopen card"),
+			breadcrumb("show", fmt.Sprintf("fizzy card show %s", cardNumbers[0]), "View card"),
 		}
 
-		printMutation(map[string]any{}, "", breadcrumbs)
-		return nil
+		printBatch(results, map[string]any{}, breadcrumbs)
+		return batchErr
 	},
 }
 
@@ -752,11 +778,12 @@ var cardUntriageCmd = &cobra.Command{
 
 // Card assign flags
 var cardAssignUser string
+var cardAssignMode toggleMode
 
 var cardAssignCmd = &cobra.Command{
 	Use:   "assign CARD_NUMBER",
 	Short: "Toggle assignment on a card",
-	Long:  "Toggles a user's assignment on a card.",
+	Long:  "Toggles a user's assignment on a card. Use --add or --remove to set it idempotently instead.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
@@ -766,14 +793,31 @@ var cardAssignCmd = &cobra.Command{
 		if cardAssignUser == "" {
 			return newRequiredFlagError("user")
 		}
+		if err := cardAssignMode.validate(); err != nil {
+			return err
+		}
 
 		cardNumber := args[0]
+		result := map[string]any{}
 
-		_, err := getSDK().Cards().Assign(cmd.Context(), cardNumber, &generated.AssignCardRequest{
-			AssigneeId: cardAssignUser,
-		})
-		if err != nil {
-			return convertSDKError(err)
+		toggle := true
+		if cardAssignMode.explicit() {
+			card, err := fetchCard(cmd, cardNumber)
+			if err != nil {
+				return err
+			}
+			action := cardAssignMode.action(cardHasAssignee(card, cardAssignUser))
+			result = map[string]any{"user_id": cardAssignUser, "action": action}
+			toggle = action != "unchanged"
+		}
+
+		if toggle {
+			_, err := getSDK().Cards().Assign(cmd.Context(), cardNumber, &generated.AssignCardRequest{
+				AssigneeId: cardAssignUser,
+			})
+			if err != nil {
+				return convertSDKError(err)
+			}
 		}
 
 		// Build breadcrumbs
@@ -782,7 +826,7 @@ var cardAssignCmd = &cobra.Command{
 			breadcrumb("people", "fizzy user list", "List users"),
 		}
 
-		printMutation(map[string]any{}, "", breadcrumbs)
+		printMutation(result, "", breadcrumbs)
 		return nil
 	},
 }
@@ -815,11 +859,12 @@ var cardSelfAssignCmd = &cobra.Command{
 
 // Card tag flags
 var cardTagTag string
+var cardTagMode toggleMode
 
 var cardTagCmd = &cobra.Command{
 	Use:   "tag CARD_NUMBER",
 	Short: "Toggle tag on a card",
-	Long:  "Toggles a tag on a card. Creates the tag if it doesn't exist.",
+	Long:  "Toggles a tag on a card. Creates the tag if it doesn't exist. Use --add or --remove to set it idempotently instead.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
@@ -829,12 +874,32 @@ var cardTagCmd = &cobra.Command{
 		if cardTagTag == "" {
 			return newRequiredFlagError("tag")
 		}
+		if err := cardTagMode.validate(); err != nil {
+			return err
+		}
 
 		cardNumber := args[0]
+		var data any
 
-		resp, err := getSDK().Cards().Tag(cmd.Context(), cardNumber, &generated.TagCardRequest{TagTitle: cardTagTag})
-		if err != nil {
-			return convertSDKError(err)
+		toggle := true
+		if cardTagMode.explicit() {
+			card, err := fetchCard(cmd, cardNumber)
+			if err != nil {
+				return err
+			}
+			action := cardTagMode.action(cardHasTag(card, cardTagTag))
+			data = map[string]any{"tag": cardTagTag, "action": action}
+			toggle = action != "unchanged"
+		}
+
+		if toggle {
+			resp, err := getSDK().Cards().Tag(cmd.Context(), cardNumber, &generated.TagCardRequest{TagTitle: cardTagTag})
+			if err != nil {
+				return convertSDKError(err)
+			}
+			if data == nil {
+				data = normalizeAny(resp.Data)
+			}
 		}
 
 		// Build breadcrumbs
@@ -843,7 +908,6 @@ var cardTagCmd = &cobra.Command{
 			breadcrumb("tags", "fizzy tag list", "List tags"),
 		}
 
-		data := normalizeAny(resp.Data)
 		if data == nil {
 			data = map[string]any{}
 		}
@@ -1181,6 +1245,7 @@ func init() {
 	cardCreateCmd.Flags().StringVar(&cardCreateCreatedAt, "created-at", "", "Custom created_at timestamp")
 	cardCreateCmd.Flags().StringVar(&cardCreateType, "type", "", "Card type (feature, bug, chore)")
 	cardCreateCmd.Flags().StringVar(&cardCreateEpic, "epic", "", "Epic ID to put the card in")
+	addDateFlags(cardCreateCmd, &cardCreateDue, "due", "Due date (YYYY-MM-DD)")
 	cardCmd.AddCommand(cardCreateCmd)
 
 	// Update
@@ -1192,6 +1257,7 @@ func init() {
 	cardUpdateCmd.Flags().StringVar(&cardUpdateCreatedAt, "created-at", "", "Custom created_at timestamp")
 	cardUpdateCmd.Flags().StringVar(&cardUpdateType, "type", "", "Card type (feature, bug, chore)")
 	cardUpdateCmd.Flags().StringVar(&cardUpdateEpic, "epic", "", "Epic ID to put the card in")
+	addDateFlags(cardUpdateCmd, &cardUpdateDue, "due", "Due date (YYYY-MM-DD)")
 	cardCmd.AddCommand(cardUpdateCmd)
 
 	// Delete
@@ -1216,6 +1282,7 @@ func init() {
 
 	// Assign
 	cardAssignCmd.Flags().StringVar(&cardAssignUser, "user", "", "User ID (required)")
+	addToggleModeFlags(cardAssignCmd, &cardAssignMode, "assignment")
 	cardCmd.AddCommand(cardAssignCmd)
 
 	// Self-assign
@@ -1223,6 +1290,7 @@ func init() {
 
 	// Tag
 	cardTagCmd.Flags().StringVar(&cardTagTag, "tag", "", "Tag name (required)")
+	addToggleModeFlags(cardTagCmd, &cardTagMode, "tag")
 	cardCmd.AddCommand(cardTagCmd)
 
 	// Watch/Unwatch

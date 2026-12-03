@@ -51,6 +51,10 @@ var epicListCmd = &cobra.Command{
 		}
 
 		items := normalizeAny(resp.Data)
+		if err := ensureItemsOnBoard(items, boardID); err != nil {
+			return err
+		}
+
 		breadcrumbs := []Breadcrumb{
 			breadcrumb("show", fmt.Sprintf("fizzy epic show <id> --board %s", boardID), "View epic"),
 			breadcrumb("create", fmt.Sprintf("fizzy epic create --board %s --name \"name\"", boardID), "Create epic"),
@@ -99,8 +103,9 @@ var epicShowCmd = &cobra.Command{
 
 // Shared epic create/update attribute flags
 type epicAttrs struct {
-	name, description, color, owner, start, target, status, wave string
-	noWave                                                       bool
+	name, description, color, owner, status, wave string
+	start, target                                 dateAttr
+	noWave                                        bool
 }
 
 func (a epicAttrs) body() (map[string]any, error) {
@@ -115,11 +120,11 @@ func (a epicAttrs) body() (map[string]any, error) {
 	if a.owner != "" {
 		body["owner_id"] = a.owner
 	}
-	if a.start != "" {
-		body["start_date"] = a.start
+	if err := a.start.apply(body, "start_date", "start"); err != nil {
+		return nil, err
 	}
-	if a.target != "" {
-		body["target_date"] = a.target
+	if err := a.target.apply(body, "target_date", "target"); err != nil {
+		return nil, err
 	}
 
 	color, err := normalizeColumnColor(a.color)
@@ -212,10 +217,10 @@ var epicUpdateBoard string
 var epicUpdateAttrs epicAttrs
 
 var epicUpdateCmd = &cobra.Command{
-	Use:   "update EPIC_ID",
-	Short: "Update an epic",
-	Long:  "Updates an epic. Use --wave to move it into a wave or --no-wave to take it out.",
-	Args:  cobra.ExactArgs(1),
+	Use:   "update EPIC_ID...",
+	Short: "Update one or more epics",
+	Long:  "Updates epics with the same attributes. Use --wave to move them into a wave or --no-wave to take them out, --no-target to leave them without a deadline.",
+	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
@@ -234,23 +239,32 @@ var epicUpdateCmd = &cobra.Command{
 			return errors.NewInvalidArgsError("nothing to update: pass at least one attribute flag")
 		}
 
-		epicID := args[0]
-		resp, err := getSDK().Patch(cmd.Context(), epicPath(boardID, epicID)+".json", map[string]any{"epic": body})
+		epicIDs, err := splitIDs(args)
 		if err != nil {
-			return convertSDKError(err)
+			return err
+		}
+
+		var single any = map[string]any{}
+		results, batchErr := runBatch(epicIDs, func(epicID string) error {
+			resp, err := getSDK().Patch(cmd.Context(), epicPath(boardID, epicID)+".json", map[string]any{"epic": body})
+			if err != nil {
+				return convertSDKError(err)
+			}
+			if result := normalizeAny(resp.Data); result != nil {
+				single = result
+			}
+			return nil
+		})
+		if len(epicIDs) == 1 && batchErr != nil {
+			return batchSingleError(results)
 		}
 
 		breadcrumbs := []Breadcrumb{
-			breadcrumb("show", fmt.Sprintf("fizzy epic show %s --board %s", epicID, boardID), "View epic"),
+			breadcrumb("show", fmt.Sprintf("fizzy epic show %s --board %s", epicIDs[0], boardID), "View epic"),
 			breadcrumb("epics", fmt.Sprintf("fizzy epic list --board %s", boardID), "List epics"),
 		}
-
-		result := normalizeAny(resp.Data)
-		if result == nil {
-			result = map[string]any{}
-		}
-		printMutation(result, "", breadcrumbs)
-		return nil
+		printBatch(results, single, breadcrumbs)
+		return batchErr
 	},
 }
 
@@ -345,19 +359,19 @@ var epicCardsCmd = &cobra.Command{
 
 // Epic add-card / remove-card flags
 var epicAddCardBoard string
-var epicAddCardNumber string
-var epicRemoveCardNumber string
+var epicAddCardNumbers []string
+var epicRemoveCardNumbers []string
 
 var epicAddCardCmd = &cobra.Command{
 	Use:   "add-card EPIC_ID",
-	Short: "Add a card to an epic",
-	Long:  "Links a card (by number) to an epic, replacing any epic it had.",
+	Short: "Add cards to an epic",
+	Long:  "Links cards (by number) to an epic, replacing any epic they had. Pass --card repeatedly or comma-separated.",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
-		if epicAddCardNumber == "" {
+		if len(epicAddCardNumbers) == 0 {
 			return newRequiredFlagError("card")
 		}
 
@@ -367,40 +381,118 @@ var epicAddCardCmd = &cobra.Command{
 		}
 
 		epicID := args[0]
-		if err := setCardEpic(cmd, epicAddCardNumber, epicID); err != nil {
+		numbers, err := splitIDs(epicAddCardNumbers)
+		if err != nil {
 			return err
+		}
+
+		results, batchErr := runBatch(numbers, func(number string) error {
+			return setCardEpic(cmd, number, epicID)
+		})
+		if len(numbers) == 1 && batchErr != nil {
+			return batchSingleError(results)
 		}
 
 		breadcrumbs := []Breadcrumb{
 			breadcrumb("cards", fmt.Sprintf("fizzy epic cards %s --board %s", epicID, boardID), "List epic cards"),
-			breadcrumb("card", fmt.Sprintf("fizzy card show %s", epicAddCardNumber), "View card"),
+			breadcrumb("card", fmt.Sprintf("fizzy card show %s", numbers[0]), "View card"),
 		}
-		printMutation(map[string]any{"card": epicAddCardNumber, "epic_id": epicID}, "", breadcrumbs)
-		return nil
+		printBatch(results, map[string]any{"card": numbers[0], "epic_id": epicID}, breadcrumbs)
+		return batchErr
 	},
 }
 
 var epicRemoveCardCmd = &cobra.Command{
 	Use:   "remove-card",
-	Short: "Remove a card from its epic",
-	Long:  "Unlinks a card (by number) from whatever epic it belongs to.",
+	Short: "Remove cards from their epic",
+	Long:  "Unlinks cards (by number) from whatever epic they belong to. Pass --card repeatedly or comma-separated.",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
-		if epicRemoveCardNumber == "" {
+		if len(epicRemoveCardNumbers) == 0 {
 			return newRequiredFlagError("card")
 		}
 
-		if err := setCardEpic(cmd, epicRemoveCardNumber, ""); err != nil {
+		numbers, err := splitIDs(epicRemoveCardNumbers)
+		if err != nil {
 			return err
 		}
 
-		breadcrumbs := []Breadcrumb{
-			breadcrumb("card", fmt.Sprintf("fizzy card show %s", epicRemoveCardNumber), "View card"),
+		results, batchErr := runBatch(numbers, func(number string) error {
+			return setCardEpic(cmd, number, "")
+		})
+		if len(numbers) == 1 && batchErr != nil {
+			return batchSingleError(results)
 		}
-		printMutation(map[string]any{"card": epicRemoveCardNumber, "epic_id": nil}, "", breadcrumbs)
+
+		breadcrumbs := []Breadcrumb{
+			breadcrumb("card", fmt.Sprintf("fizzy card show %s", numbers[0]), "View card"),
+		}
+		printBatch(results, map[string]any{"card": numbers[0], "epic_id": nil}, breadcrumbs)
+		return batchErr
+	},
+}
+
+// Epic block / unblock flags
+var epicBlockBoard string
+var epicBlockReason string
+var epicUnblockBoard string
+
+var epicBlockCmd = &cobra.Command{
+	Use:   "block EPIC_ID",
+	Short: "Flag an epic as waiting on the client",
+	Long:  "Marks an epic as blocked by an external dependency, which takes it out of the overdue count. Blocking again updates the reason.",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireAuthAndAccount(); err != nil {
+			return err
+		}
+
+		boardID, err := requireBoard(epicBlockBoard)
+		if err != nil {
+			return err
+		}
+
+		epicID := args[0]
+		resp, err := getSDK().Post(cmd.Context(), epicPath(boardID, epicID)+"/blockage.json", blockageBody(epicBlockReason))
+		if err != nil {
+			return convertSDKError(err)
+		}
+
+		breadcrumbs := []Breadcrumb{
+			breadcrumb("show", fmt.Sprintf("fizzy epic show %s --board %s", epicID, boardID), "View epic"),
+			breadcrumb("unblock", fmt.Sprintf("fizzy epic unblock %s --board %s", epicID, boardID), "Unblock epic"),
+		}
+		printMutation(normalizeAny(resp.Data), "", breadcrumbs)
+		return nil
+	},
+}
+
+var epicUnblockCmd = &cobra.Command{
+	Use:   "unblock EPIC_ID",
+	Short: "Clear an epic's waiting-on-client flag",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if err := requireAuthAndAccount(); err != nil {
+			return err
+		}
+
+		boardID, err := requireBoard(epicUnblockBoard)
+		if err != nil {
+			return err
+		}
+
+		epicID := args[0]
+		if _, err := getSDK().Delete(cmd.Context(), epicPath(boardID, epicID)+"/blockage.json"); err != nil {
+			return convertSDKError(err)
+		}
+
+		breadcrumbs := []Breadcrumb{
+			breadcrumb("show", fmt.Sprintf("fizzy epic show %s --board %s", epicID, boardID), "View epic"),
+		}
+		printMutation(map[string]any{"blocked": false}, "", breadcrumbs)
 		return nil
 	},
 }
@@ -420,8 +512,8 @@ func addEpicAttrFlags(cmd *cobra.Command, attrs *epicAttrs, nameUsage string) {
 	cmd.Flags().StringVar(&attrs.description, "description", "", "Epic description")
 	cmd.Flags().StringVar(&attrs.color, "color", "", "Epic color ("+columnColorNamesHelp+")")
 	cmd.Flags().StringVar(&attrs.owner, "owner", "", "Owner user ID")
-	cmd.Flags().StringVar(&attrs.start, "start", "", "Start date (YYYY-MM-DD)")
-	cmd.Flags().StringVar(&attrs.target, "target", "", "Target date (YYYY-MM-DD)")
+	addDateFlags(cmd, &attrs.start, "start", "Start date (YYYY-MM-DD)")
+	addDateFlags(cmd, &attrs.target, "target", "Target date (YYYY-MM-DD)")
 	cmd.Flags().StringVar(&attrs.status, "status", "", "Status (not_started, in_progress, completed)")
 	cmd.Flags().StringVar(&attrs.wave, "wave", "", "Wave ID to put the epic in")
 	cmd.Flags().BoolVar(&attrs.noWave, "no-wave", false, "Take the epic out of its wave")
@@ -453,9 +545,16 @@ func init() {
 	epicCmd.AddCommand(epicCardsCmd)
 
 	epicAddCardCmd.Flags().StringVar(&epicAddCardBoard, "board", "", "Board ID (required)")
-	epicAddCardCmd.Flags().StringVar(&epicAddCardNumber, "card", "", "Card number (required)")
+	epicAddCardCmd.Flags().StringSliceVar(&epicAddCardNumbers, "card", nil, "Card number (required; repeatable or comma-separated)")
 	epicCmd.AddCommand(epicAddCardCmd)
 
-	epicRemoveCardCmd.Flags().StringVar(&epicRemoveCardNumber, "card", "", "Card number (required)")
+	epicRemoveCardCmd.Flags().StringSliceVar(&epicRemoveCardNumbers, "card", nil, "Card number (required; repeatable or comma-separated)")
 	epicCmd.AddCommand(epicRemoveCardCmd)
+
+	epicBlockCmd.Flags().StringVar(&epicBlockBoard, "board", "", "Board ID (required)")
+	epicBlockCmd.Flags().StringVar(&epicBlockReason, "reason", "", "What the epic is waiting on")
+	epicCmd.AddCommand(epicBlockCmd)
+
+	epicUnblockCmd.Flags().StringVar(&epicUnblockBoard, "board", "", "Board ID (required)")
+	epicCmd.AddCommand(epicUnblockCmd)
 }
