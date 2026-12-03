@@ -16,6 +16,7 @@ func setupWaveTest(t *testing.T) *MockClient {
 		resetTest()
 		waveListBoard, waveShowBoard, waveCreateBoard, waveUpdateBoard, waveDeleteBoard = "", "", "", "", ""
 		wavePhaseBoard, wavePhaseSet, wavePhaseNext = "", "", false
+		waveCloseBoard, waveReopenBoard = "", ""
 		waveCreateAttrs, waveUpdateAttrs = waveAttrs{}, waveAttrs{}
 	})
 	return mock
@@ -66,7 +67,7 @@ func TestWaveCreate(t *testing.T) {
 		mock.PostResponse = &client.APIResponse{StatusCode: 201, Data: map[string]any{"id": "w9"}}
 
 		waveCreateBoard = "123"
-		waveCreateAttrs = waveAttrs{name: "Rematrícula", phase: "design", color: "pink", start: "2026-09-14", target: "2026-12-18", epics: []string{"e1", "e2"}}
+		waveCreateAttrs = waveAttrs{name: "Rematrícula", phase: "design", color: "pink", start: dateAttr{value: "2026-09-14"}, target: dateAttr{value: "2026-12-18"}, epics: []string{"e1", "e2"}}
 		err := waveCreateCmd.RunE(waveCreateCmd, []string{})
 
 		assertExitCode(t, err, 0)
@@ -192,7 +193,7 @@ func TestWavePhase(t *testing.T) {
 
 	t.Run("refuses --next past the last phase", func(t *testing.T) {
 		mock := setupWaveTest(t)
-		mock.OnGet("/boards/123/waves/w1.json", &client.APIResponse{StatusCode: 200, Data: map[string]any{"id": "w1", "phase": "evolution"}})
+		mock.OnGet("/boards/123/waves/w1.json", &client.APIResponse{StatusCode: 200, Data: map[string]any{"id": "w1", "phase": "done"}})
 
 		wavePhaseBoard = "123"
 		wavePhaseNext = true

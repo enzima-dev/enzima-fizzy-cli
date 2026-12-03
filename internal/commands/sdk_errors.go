@@ -48,6 +48,7 @@ func convertSDKError(err error) error {
 			Hint:       sdkErr.Hint,
 			HTTPStatus: sdkErr.HTTPStatus,
 			Retryable:  sdkErr.Retryable,
+			Cause:      sdkErr,
 		}
 		// Add fizzy-specific hint for auth errors
 		if sdkErr.Code == fizzy.CodeAuth && e.Hint == "" {
@@ -79,5 +80,34 @@ func mapSDKCode(code string) string {
 		return output.CodeAPI // output package has no "validation" code
 	default:
 		return code
+	}
+}
+
+// errorMeta adds the HTTP status, retryability and request ID to the JSON
+// error envelope, so `ok: false` responses say what the server answered.
+func errorMeta(e *output.Error) output.ErrorResponseOption {
+	return func(resp *output.ErrorResponse) {
+		meta := map[string]any{}
+		if e.HTTPStatus != 0 {
+			meta["http_status"] = e.HTTPStatus
+		}
+		if e.Retryable {
+			meta["retryable"] = true
+		}
+
+		var sdkErr *fizzy.Error
+		if errors.As(e, &sdkErr) && sdkErr.RequestID != "" {
+			meta["request_id"] = sdkErr.RequestID
+		}
+
+		if len(meta) == 0 {
+			return
+		}
+		if resp.Meta == nil {
+			resp.Meta = map[string]any{}
+		}
+		for key, value := range meta {
+			resp.Meta[key] = value
+		}
 	}
 }

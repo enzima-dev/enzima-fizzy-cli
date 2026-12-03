@@ -79,6 +79,7 @@ CMD fizzy card attachments download
 CMD fizzy card attachments help
 CMD fizzy card attachments show
 CMD fizzy card attachments view
+CMD fizzy card block
 CMD fizzy card close
 CMD fizzy card column
 CMD fizzy card create
@@ -100,6 +101,7 @@ CMD fizzy card rm
 CMD fizzy card self-assign
 CMD fizzy card show
 CMD fizzy card tag
+CMD fizzy card unblock
 CMD fizzy card ungolden
 CMD fizzy card unpin
 CMD fizzy card untriage
@@ -145,6 +147,7 @@ CMD fizzy config view
 CMD fizzy doctor
 CMD fizzy epic
 CMD fizzy epic add-card
+CMD fizzy epic block
 CMD fizzy epic cards
 CMD fizzy epic create
 CMD fizzy epic delete
@@ -154,6 +157,7 @@ CMD fizzy epic ls
 CMD fizzy epic remove-card
 CMD fizzy epic rm
 CMD fizzy epic show
+CMD fizzy epic unblock
 CMD fizzy epic update
 CMD fizzy epic view
 CMD fizzy help
@@ -241,12 +245,14 @@ CMD fizzy user update
 CMD fizzy user view
 CMD fizzy version
 CMD fizzy wave
+CMD fizzy wave close
 CMD fizzy wave create
 CMD fizzy wave delete
 CMD fizzy wave help
 CMD fizzy wave list
 CMD fizzy wave ls
 CMD fizzy wave phase
+CMD fizzy wave reopen
 CMD fizzy wave rm
 CMD fizzy wave show
 CMD fizzy wave update
@@ -902,6 +908,7 @@ FLAG fizzy card --quiet type=bool
 FLAG fizzy card --styled type=bool
 FLAG fizzy card --token type=string
 FLAG fizzy card --verbose type=bool
+FLAG fizzy card assign --add type=bool
 FLAG fizzy card assign --agent type=bool
 FLAG fizzy card assign --api-url type=string
 FLAG fizzy card assign --count type=bool
@@ -913,6 +920,7 @@ FLAG fizzy card assign --limit type=int
 FLAG fizzy card assign --markdown type=bool
 FLAG fizzy card assign --profile type=string
 FLAG fizzy card assign --quiet type=bool
+FLAG fizzy card assign --remove type=bool
 FLAG fizzy card assign --styled type=bool
 FLAG fizzy card assign --token type=string
 FLAG fizzy card assign --user type=string
@@ -991,6 +999,21 @@ FLAG fizzy card attachments view --quiet type=bool
 FLAG fizzy card attachments view --styled type=bool
 FLAG fizzy card attachments view --token type=string
 FLAG fizzy card attachments view --verbose type=bool
+FLAG fizzy card block --agent type=bool
+FLAG fizzy card block --api-url type=string
+FLAG fizzy card block --count type=bool
+FLAG fizzy card block --help type=bool
+FLAG fizzy card block --ids-only type=bool
+FLAG fizzy card block --jq type=string
+FLAG fizzy card block --json type=bool
+FLAG fizzy card block --limit type=int
+FLAG fizzy card block --markdown type=bool
+FLAG fizzy card block --profile type=string
+FLAG fizzy card block --quiet type=bool
+FLAG fizzy card block --reason type=string
+FLAG fizzy card block --styled type=bool
+FLAG fizzy card block --token type=string
+FLAG fizzy card block --verbose type=bool
 FLAG fizzy card close --agent type=bool
 FLAG fizzy card close --api-url type=string
 FLAG fizzy card close --count type=bool
@@ -1032,6 +1055,7 @@ FLAG fizzy card create --count type=bool
 FLAG fizzy card create --created-at type=string
 FLAG fizzy card create --description type=string
 FLAG fizzy card create --description_file type=string
+FLAG fizzy card create --due type=string
 FLAG fizzy card create --epic type=string
 FLAG fizzy card create --help type=bool
 FLAG fizzy card create --ids-only type=bool
@@ -1040,6 +1064,7 @@ FLAG fizzy card create --jq type=string
 FLAG fizzy card create --json type=bool
 FLAG fizzy card create --limit type=int
 FLAG fizzy card create --markdown type=bool
+FLAG fizzy card create --no-due type=bool
 FLAG fizzy card create --profile type=string
 FLAG fizzy card create --quiet type=bool
 FLAG fizzy card create --styled type=bool
@@ -1318,6 +1343,7 @@ FLAG fizzy card show --quiet type=bool
 FLAG fizzy card show --styled type=bool
 FLAG fizzy card show --token type=string
 FLAG fizzy card show --verbose type=bool
+FLAG fizzy card tag --add type=bool
 FLAG fizzy card tag --agent type=bool
 FLAG fizzy card tag --api-url type=string
 FLAG fizzy card tag --count type=bool
@@ -1329,10 +1355,25 @@ FLAG fizzy card tag --limit type=int
 FLAG fizzy card tag --markdown type=bool
 FLAG fizzy card tag --profile type=string
 FLAG fizzy card tag --quiet type=bool
+FLAG fizzy card tag --remove type=bool
 FLAG fizzy card tag --styled type=bool
 FLAG fizzy card tag --tag type=string
 FLAG fizzy card tag --token type=string
 FLAG fizzy card tag --verbose type=bool
+FLAG fizzy card unblock --agent type=bool
+FLAG fizzy card unblock --api-url type=string
+FLAG fizzy card unblock --count type=bool
+FLAG fizzy card unblock --help type=bool
+FLAG fizzy card unblock --ids-only type=bool
+FLAG fizzy card unblock --jq type=string
+FLAG fizzy card unblock --json type=bool
+FLAG fizzy card unblock --limit type=int
+FLAG fizzy card unblock --markdown type=bool
+FLAG fizzy card unblock --profile type=string
+FLAG fizzy card unblock --quiet type=bool
+FLAG fizzy card unblock --styled type=bool
+FLAG fizzy card unblock --token type=string
+FLAG fizzy card unblock --verbose type=bool
 FLAG fizzy card ungolden --agent type=bool
 FLAG fizzy card ungolden --api-url type=string
 FLAG fizzy card ungolden --count type=bool
@@ -1396,6 +1437,7 @@ FLAG fizzy card update --count type=bool
 FLAG fizzy card update --created-at type=string
 FLAG fizzy card update --description type=string
 FLAG fizzy card update --description_file type=string
+FLAG fizzy card update --due type=string
 FLAG fizzy card update --epic type=string
 FLAG fizzy card update --help type=bool
 FLAG fizzy card update --ids-only type=bool
@@ -1404,6 +1446,7 @@ FLAG fizzy card update --jq type=string
 FLAG fizzy card update --json type=bool
 FLAG fizzy card update --limit type=int
 FLAG fizzy card update --markdown type=bool
+FLAG fizzy card update --no-due type=bool
 FLAG fizzy card update --profile type=string
 FLAG fizzy card update --quiet type=bool
 FLAG fizzy card update --styled type=bool
@@ -1996,7 +2039,7 @@ FLAG fizzy epic --verbose type=bool
 FLAG fizzy epic add-card --agent type=bool
 FLAG fizzy epic add-card --api-url type=string
 FLAG fizzy epic add-card --board type=string
-FLAG fizzy epic add-card --card type=string
+FLAG fizzy epic add-card --card type=stringSlice
 FLAG fizzy epic add-card --count type=bool
 FLAG fizzy epic add-card --help type=bool
 FLAG fizzy epic add-card --ids-only type=bool
@@ -2009,6 +2052,22 @@ FLAG fizzy epic add-card --quiet type=bool
 FLAG fizzy epic add-card --styled type=bool
 FLAG fizzy epic add-card --token type=string
 FLAG fizzy epic add-card --verbose type=bool
+FLAG fizzy epic block --agent type=bool
+FLAG fizzy epic block --api-url type=string
+FLAG fizzy epic block --board type=string
+FLAG fizzy epic block --count type=bool
+FLAG fizzy epic block --help type=bool
+FLAG fizzy epic block --ids-only type=bool
+FLAG fizzy epic block --jq type=string
+FLAG fizzy epic block --json type=bool
+FLAG fizzy epic block --limit type=int
+FLAG fizzy epic block --markdown type=bool
+FLAG fizzy epic block --profile type=string
+FLAG fizzy epic block --quiet type=bool
+FLAG fizzy epic block --reason type=string
+FLAG fizzy epic block --styled type=bool
+FLAG fizzy epic block --token type=string
+FLAG fizzy epic block --verbose type=bool
 FLAG fizzy epic cards --agent type=bool
 FLAG fizzy epic cards --all type=bool
 FLAG fizzy epic cards --api-url type=string
@@ -2039,6 +2098,8 @@ FLAG fizzy epic create --json type=bool
 FLAG fizzy epic create --limit type=int
 FLAG fizzy epic create --markdown type=bool
 FLAG fizzy epic create --name type=string
+FLAG fizzy epic create --no-start type=bool
+FLAG fizzy epic create --no-target type=bool
 FLAG fizzy epic create --no-wave type=bool
 FLAG fizzy epic create --owner type=string
 FLAG fizzy epic create --profile type=string
@@ -2111,7 +2172,7 @@ FLAG fizzy epic ls --token type=string
 FLAG fizzy epic ls --verbose type=bool
 FLAG fizzy epic remove-card --agent type=bool
 FLAG fizzy epic remove-card --api-url type=string
-FLAG fizzy epic remove-card --card type=string
+FLAG fizzy epic remove-card --card type=stringSlice
 FLAG fizzy epic remove-card --count type=bool
 FLAG fizzy epic remove-card --help type=bool
 FLAG fizzy epic remove-card --ids-only type=bool
@@ -2154,6 +2215,21 @@ FLAG fizzy epic show --quiet type=bool
 FLAG fizzy epic show --styled type=bool
 FLAG fizzy epic show --token type=string
 FLAG fizzy epic show --verbose type=bool
+FLAG fizzy epic unblock --agent type=bool
+FLAG fizzy epic unblock --api-url type=string
+FLAG fizzy epic unblock --board type=string
+FLAG fizzy epic unblock --count type=bool
+FLAG fizzy epic unblock --help type=bool
+FLAG fizzy epic unblock --ids-only type=bool
+FLAG fizzy epic unblock --jq type=string
+FLAG fizzy epic unblock --json type=bool
+FLAG fizzy epic unblock --limit type=int
+FLAG fizzy epic unblock --markdown type=bool
+FLAG fizzy epic unblock --profile type=string
+FLAG fizzy epic unblock --quiet type=bool
+FLAG fizzy epic unblock --styled type=bool
+FLAG fizzy epic unblock --token type=string
+FLAG fizzy epic unblock --verbose type=bool
 FLAG fizzy epic update --agent type=bool
 FLAG fizzy epic update --api-url type=string
 FLAG fizzy epic update --board type=string
@@ -2167,6 +2243,8 @@ FLAG fizzy epic update --json type=bool
 FLAG fizzy epic update --limit type=int
 FLAG fizzy epic update --markdown type=bool
 FLAG fizzy epic update --name type=string
+FLAG fizzy epic update --no-start type=bool
+FLAG fizzy epic update --no-target type=bool
 FLAG fizzy epic update --no-wave type=bool
 FLAG fizzy epic update --owner type=string
 FLAG fizzy epic update --profile type=string
@@ -3446,6 +3524,21 @@ FLAG fizzy wave --quiet type=bool
 FLAG fizzy wave --styled type=bool
 FLAG fizzy wave --token type=string
 FLAG fizzy wave --verbose type=bool
+FLAG fizzy wave close --agent type=bool
+FLAG fizzy wave close --api-url type=string
+FLAG fizzy wave close --board type=string
+FLAG fizzy wave close --count type=bool
+FLAG fizzy wave close --help type=bool
+FLAG fizzy wave close --ids-only type=bool
+FLAG fizzy wave close --jq type=string
+FLAG fizzy wave close --json type=bool
+FLAG fizzy wave close --limit type=int
+FLAG fizzy wave close --markdown type=bool
+FLAG fizzy wave close --profile type=string
+FLAG fizzy wave close --quiet type=bool
+FLAG fizzy wave close --styled type=bool
+FLAG fizzy wave close --token type=string
+FLAG fizzy wave close --verbose type=bool
 FLAG fizzy wave create --agent type=bool
 FLAG fizzy wave create --api-url type=string
 FLAG fizzy wave create --board type=string
@@ -3461,6 +3554,8 @@ FLAG fizzy wave create --limit type=int
 FLAG fizzy wave create --markdown type=bool
 FLAG fizzy wave create --name type=string
 FLAG fizzy wave create --no-epics type=bool
+FLAG fizzy wave create --no-start type=bool
+FLAG fizzy wave create --no-target type=bool
 FLAG fizzy wave create --owner type=string
 FLAG fizzy wave create --phase type=string
 FLAG fizzy wave create --profile type=string
@@ -3546,6 +3641,21 @@ FLAG fizzy wave phase --set type=string
 FLAG fizzy wave phase --styled type=bool
 FLAG fizzy wave phase --token type=string
 FLAG fizzy wave phase --verbose type=bool
+FLAG fizzy wave reopen --agent type=bool
+FLAG fizzy wave reopen --api-url type=string
+FLAG fizzy wave reopen --board type=string
+FLAG fizzy wave reopen --count type=bool
+FLAG fizzy wave reopen --help type=bool
+FLAG fizzy wave reopen --ids-only type=bool
+FLAG fizzy wave reopen --jq type=string
+FLAG fizzy wave reopen --json type=bool
+FLAG fizzy wave reopen --limit type=int
+FLAG fizzy wave reopen --markdown type=bool
+FLAG fizzy wave reopen --profile type=string
+FLAG fizzy wave reopen --quiet type=bool
+FLAG fizzy wave reopen --styled type=bool
+FLAG fizzy wave reopen --token type=string
+FLAG fizzy wave reopen --verbose type=bool
 FLAG fizzy wave rm --agent type=bool
 FLAG fizzy wave rm --api-url type=string
 FLAG fizzy wave rm --board type=string
@@ -3591,6 +3701,8 @@ FLAG fizzy wave update --limit type=int
 FLAG fizzy wave update --markdown type=bool
 FLAG fizzy wave update --name type=string
 FLAG fizzy wave update --no-epics type=bool
+FLAG fizzy wave update --no-start type=bool
+FLAG fizzy wave update --no-target type=bool
 FLAG fizzy wave update --owner type=string
 FLAG fizzy wave update --phase type=string
 FLAG fizzy wave update --profile type=string
@@ -3852,6 +3964,7 @@ SUB fizzy card attachments download
 SUB fizzy card attachments help
 SUB fizzy card attachments show
 SUB fizzy card attachments view
+SUB fizzy card block
 SUB fizzy card close
 SUB fizzy card column
 SUB fizzy card create
@@ -3873,6 +3986,7 @@ SUB fizzy card rm
 SUB fizzy card self-assign
 SUB fizzy card show
 SUB fizzy card tag
+SUB fizzy card unblock
 SUB fizzy card ungolden
 SUB fizzy card unpin
 SUB fizzy card untriage
@@ -3918,6 +4032,7 @@ SUB fizzy config view
 SUB fizzy doctor
 SUB fizzy epic
 SUB fizzy epic add-card
+SUB fizzy epic block
 SUB fizzy epic cards
 SUB fizzy epic create
 SUB fizzy epic delete
@@ -3927,6 +4042,7 @@ SUB fizzy epic ls
 SUB fizzy epic remove-card
 SUB fizzy epic rm
 SUB fizzy epic show
+SUB fizzy epic unblock
 SUB fizzy epic update
 SUB fizzy epic view
 SUB fizzy help
@@ -4014,12 +4130,14 @@ SUB fizzy user update
 SUB fizzy user view
 SUB fizzy version
 SUB fizzy wave
+SUB fizzy wave close
 SUB fizzy wave create
 SUB fizzy wave delete
 SUB fizzy wave help
 SUB fizzy wave list
 SUB fizzy wave ls
 SUB fizzy wave phase
+SUB fizzy wave reopen
 SUB fizzy wave rm
 SUB fizzy wave show
 SUB fizzy wave update

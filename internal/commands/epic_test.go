@@ -16,7 +16,8 @@ func setupEpicTest(t *testing.T) *MockClient {
 		resetTest()
 		epicListBoard, epicShowBoard, epicCreateBoard, epicUpdateBoard, epicDeleteBoard = "", "", "", "", ""
 		epicCardsBoard, epicCardsPage, epicCardsAll = "", 0, false
-		epicAddCardBoard, epicAddCardNumber, epicRemoveCardNumber = "", "", ""
+		epicAddCardBoard, epicAddCardNumbers, epicRemoveCardNumbers = "", nil, nil
+		epicBlockBoard, epicBlockReason, epicUnblockBoard = "", "", ""
 		epicCreateAttrs, epicUpdateAttrs = epicAttrs{}, epicAttrs{}
 	})
 	return mock
@@ -70,7 +71,7 @@ func TestEpicCreate(t *testing.T) {
 		mock.PostResponse = &client.APIResponse{StatusCode: 201, Data: map[string]any{"id": "e9", "name": "Painel"}}
 
 		epicCreateBoard = "123"
-		epicCreateAttrs = epicAttrs{name: "Painel", color: "violet", start: "2026-09-14", target: "2026-11-06", status: "in_progress", wave: "w1", owner: "u1", description: "Dashboards"}
+		epicCreateAttrs = epicAttrs{name: "Painel", color: "violet", start: dateAttr{value: "2026-09-14"}, target: dateAttr{value: "2026-11-06"}, status: "in_progress", wave: "w1", owner: "u1", description: "Dashboards"}
 		err := epicCreateCmd.RunE(epicCreateCmd, []string{})
 
 		assertExitCode(t, err, 0)
@@ -194,7 +195,7 @@ func TestEpicAddCard(t *testing.T) {
 		mock := setupEpicTest(t)
 
 		epicAddCardBoard = "123"
-		epicAddCardNumber = "42"
+		epicAddCardNumbers = []string{"42"}
 		err := epicAddCardCmd.RunE(epicAddCardCmd, []string{"e1"})
 
 		assertExitCode(t, err, 0)
@@ -220,7 +221,7 @@ func TestEpicAddCard(t *testing.T) {
 func TestEpicRemoveCard(t *testing.T) {
 	mock := setupEpicTest(t)
 
-	epicRemoveCardNumber = "42"
+	epicRemoveCardNumbers = []string{"42"}
 	err := epicRemoveCardCmd.RunE(epicRemoveCardCmd, []string{})
 
 	assertExitCode(t, err, 0)

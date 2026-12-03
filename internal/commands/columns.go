@@ -14,6 +14,12 @@ var (
 		{Header: "Title", Field: "title"},
 	}
 
+	batchColumns = render.Columns{
+		{Header: "ID", Field: "id"},
+		{Header: "OK", Field: "ok"},
+		{Header: "Error", Field: "error"},
+	}
+
 	columnColumns = render.Columns{
 		{Header: "ID", Field: "id"},
 		{Header: "Name", Field: "name"},
@@ -22,8 +28,10 @@ var (
 	epicColumns = render.Columns{
 		{Header: "ID", Field: "id"},
 		{Header: "Name", Field: "name"},
-		{Header: "Status", Field: "derived_status"},
+		{Header: "Status", Field: "effective_status"},
+		{Header: "Schedule", Field: "schedule_status"},
 		{Header: "Progress", Field: "progress.percent"},
+		{Header: "Target", Field: "target_date"},
 		{Header: "Wave", Field: "wave_id"},
 	}
 
@@ -31,7 +39,8 @@ var (
 		{Header: "ID", Field: "id"},
 		{Header: "Name", Field: "name"},
 		{Header: "Phase", Field: "phase"},
-		{Header: "Status", Field: "derived_status"},
+		{Header: "Status", Field: "effective_status"},
+		{Header: "Schedule", Field: "schedule_status"},
 		{Header: "Start", Field: "start_date"},
 		{Header: "Target", Field: "target_date"},
 	}
