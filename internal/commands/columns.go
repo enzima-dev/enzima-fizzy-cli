@@ -117,6 +117,7 @@ var (
 		{Header: "Board", Field: "board.name"},
 		{Header: "Name", Field: "name"},
 		{Header: "URL", Field: "payload_url"},
+		{Header: "Headers", Field: "header_list"},
 		{Header: "Active", Field: "active"},
 	}
 
@@ -125,6 +126,7 @@ var (
 		{Header: "Status", Field: "status"},
 		{Header: "Webhook", Field: "webhook_id"},
 		{Header: "Secret", Field: "signing_secret"},
+		{Header: "Headers", Field: "headers"},
 		{Header: "Reason", Field: "reason"},
 	}
 

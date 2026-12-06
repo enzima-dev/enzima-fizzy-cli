@@ -43,11 +43,14 @@ func selectBoards(board string, all bool) (boardSelection, error) {
 	return boardSelection{ids: []string{id}}, err
 }
 
-func createWebhookBatch(cmd *cobra.Command, boards boardSelection) error {
+func createWebhookBatch(cmd *cobra.Command, boards boardSelection, headers map[string]string) error {
 	batch := map[string]any{
 		"name":               webhookCreateName,
 		"url":                webhookCreateURL,
 		"subscribed_actions": webhookCreateActions,
+	}
+	if len(headers) > 0 {
+		batch["headers"] = headers
 	}
 	if boards.all {
 		batch["all"] = true
@@ -79,6 +82,7 @@ func webhookBatchRows(result map[string]any) (rows []any, created, skipped int) 
 			"status":         "created",
 			"webhook_id":     getStringField(webhook, "id"),
 			"signing_secret": getStringField(webhook, "signing_secret"),
+			"headers":        headerSummary(webhook["headers"]),
 		})
 		created++
 	}
@@ -112,7 +116,7 @@ func listAccountWebhooks(cmd *cobra.Command, payloadURL string) ([]map[string]an
 	}
 
 	items, _ := jsonAnySlice(pages).([]map[string]any)
-	return items, nil
+	return withHeaderSummaries(items), nil
 }
 
 // webhooksForURL finds the webhooks posting to payloadURL across the
@@ -144,18 +148,31 @@ func eachWebhook(webhooks []map[string]any, fn func(boardID, webhookID string) e
 	})
 }
 
-func updateWebhooksForURL(cmd *cobra.Command, payloadURL string, req *generated.UpdateWebhookRequest) error {
-	webhooks, err := webhooksForURL(cmd, payloadURL)
-	if err != nil {
-		return err
+// updateWebhooksForURL changes every webhook posting to payloadURL in one
+// request, so either all of them change or none does.
+func updateWebhooksForURL(cmd *cobra.Command, payloadURL string, attributes map[string]any) error {
+	if payloadURL == "" {
+		return errors.NewInvalidArgsError("--all-boards needs --url, so webhooks of other integrations are left alone")
 	}
 
-	results, err := eachWebhook(webhooks, func(boardID, webhookID string) error {
-		_, _, updateErr := getSDK().Webhooks().Update(cmd.Context(), boardID, webhookID, req)
-		return convertSDKError(updateErr)
-	})
-	printWebhookBatch(results, payloadURL)
-	return err
+	attributes["url"] = payloadURL
+	resp, err := getSDK().Patch(cmd.Context(), webhookBatchesPath, map[string]any{"webhook_batch": attributes})
+	if err != nil {
+		return convertSDKError(err)
+	}
+
+	var webhooks []map[string]any
+	for _, item := range toSliceAny(normalizeAny(resp.Data)) {
+		if webhook, ok := item.(map[string]any); ok {
+			webhooks = append(webhooks, webhook)
+		}
+	}
+
+	breadcrumbs := []Breadcrumb{
+		breadcrumb("webhooks", "fizzy webhook list --all-boards --url "+payloadURL, "List the webhooks for this URL"),
+	}
+	printList(withHeaderSummaries(webhooks), accountWebhookColumns, fmt.Sprintf("%d webhooks updated", len(webhooks)), breadcrumbs)
+	return nil
 }
 
 func deleteWebhooksForURL(cmd *cobra.Command, payloadURL string, confirmed bool) error {
@@ -184,4 +201,50 @@ func printWebhookBatch(results []batchResult, payloadURL string) {
 		breadcrumb("webhooks", "fizzy webhook list --all-boards --url "+payloadURL, "List the webhooks for this URL"),
 	}
 	printList(items, batchColumns, fmt.Sprintf("%d webhooks", len(results)), breadcrumbs)
+}
+
+func createBoardWebhook(cmd *cobra.Command, boardID string, headers map[string]string) (data any, location string, err error) {
+	if len(headers) == 0 {
+		req := &generated.CreateWebhookRequest{Name: webhookCreateName, Url: webhookCreateURL, SubscribedActions: webhookCreateActions}
+		raw, resp, createErr := getSDK().Webhooks().Create(cmd.Context(), boardID, req)
+		if createErr != nil {
+			return nil, "", convertSDKError(createErr)
+		}
+		return normalizeAny(raw), resp.Headers.Get("Location"), nil
+	}
+
+	webhook := map[string]any{"name": webhookCreateName, "url": webhookCreateURL, "subscribed_actions": webhookCreateActions, "headers": headers}
+	resp, err := getSDK().Post(cmd.Context(), "/boards/"+boardID+"/webhooks.json", map[string]any{"webhook": webhook})
+	if err != nil {
+		return nil, "", convertSDKError(err)
+	}
+	return normalizeAny(resp.Data), "", nil
+}
+
+func webhookUpdateAttributes(headers map[string]string) map[string]any {
+	attributes := map[string]any{}
+	if webhookUpdateName != "" {
+		attributes["name"] = webhookUpdateName
+	}
+	if len(webhookUpdateActions) > 0 {
+		attributes["subscribed_actions"] = webhookUpdateActions
+	}
+	if headers != nil {
+		attributes["headers"] = headers
+	}
+	return attributes
+}
+
+func updateBoardWebhook(cmd *cobra.Command, boardID, webhookID string, headers map[string]string) (any, error) {
+	if headers == nil {
+		req := &generated.UpdateWebhookRequest{Name: webhookUpdateName, SubscribedActions: webhookUpdateActions}
+		raw, _, err := getSDK().Webhooks().Update(cmd.Context(), boardID, webhookID, req)
+		return normalizeAny(raw), convertSDKError(err)
+	}
+
+	resp, err := getSDK().Patch(cmd.Context(), "/boards/"+boardID+"/webhooks/"+webhookID+".json", map[string]any{"webhook": webhookUpdateAttributes(headers)})
+	if err != nil {
+		return nil, convertSDKError(err)
+	}
+	return normalizeAny(resp.Data), nil
 }

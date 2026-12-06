@@ -6,7 +6,6 @@ import (
 
 	"github.com/basecamp/fizzy-cli/internal/errors"
 
-	"github.com/basecamp/fizzy-sdk/go/pkg/generated"
 	"github.com/spf13/cobra"
 )
 
@@ -252,11 +251,12 @@ var webhookCreateName string
 var webhookCreateURL string
 var webhookCreateActions []string
 var webhookCreateAllBoards bool
+var webhookCreateHeaders []string
 
 var webhookCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a webhook",
-	Long:  "Creates a new webhook on a board. Pass several boards to --board (comma-separated) or --all-boards to create the same webhook on each of them; boards that already post to the URL are skipped.\n\nSupported actions: " + strings.Join(validWebhookActions, ", "),
+	Long:  "Creates a new webhook on a board. Pass several boards to --board (comma-separated) or --all-boards to create the same webhook on each of them; boards that already post to the URL are skipped. Repeat --header \"Name: value\" to send extra headers, such as Authorization, with every delivery; their values are only ever shown masked.\n\nSupported actions: " + strings.Join(validWebhookActions, ", "),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
@@ -274,24 +274,21 @@ var webhookCreateCmd = &cobra.Command{
 			return newRequiredFlagError("url")
 		}
 
+		headers, err := parseHeaderFlags(webhookCreateHeaders)
+		if err != nil {
+			return err
+		}
+
 		if boards.many() {
-			return createWebhookBatch(cmd, boards)
+			return createWebhookBatch(cmd, boards, headers)
 		}
 		boardID := boards.ids[0]
 
-		ac := getSDK()
-		req := &generated.CreateWebhookRequest{
-			Name:              webhookCreateName,
-			Url:               webhookCreateURL,
-			SubscribedActions: webhookCreateActions,
-		}
-
-		raw, resp, err := ac.Webhooks().Create(cmd.Context(), boardID, req)
+		data, location, err := createBoardWebhook(cmd, boardID, headers)
 		if err != nil {
-			return convertSDKError(err)
+			return err
 		}
 
-		data := normalizeAny(raw)
 		webhookID := ""
 		if wh, ok := data.(map[string]any); ok {
 			webhookID = getStringField(wh, "id")
@@ -305,7 +302,7 @@ var webhookCreateCmd = &cobra.Command{
 			}
 		}
 
-		if location := resp.Headers.Get("Location"); location != "" {
+		if location != "" {
 			printMutationWithLocation(data, location, breadcrumbs)
 		} else {
 			printMutation(data, "", breadcrumbs)
@@ -320,27 +317,26 @@ var webhookUpdateName string
 var webhookUpdateActions []string
 var webhookUpdateAllBoards bool
 var webhookUpdateURL string
+var webhookUpdateHeaders []string
+var webhookUpdateClearHeaders bool
 
 var webhookUpdateCmd = &cobra.Command{
 	Use:   "update [WEBHOOK_ID]",
 	Short: "Update a webhook",
-	Long:  "Updates an existing webhook. Note: URL is immutable after creation. With --all-boards --url, updates every webhook posting to that URL.",
+	Long:  "Updates an existing webhook. Note: URL is immutable after creation. With --all-boards --url, updates every webhook posting to that URL at once. --header replaces the custom headers (repeat it for several); --clear-headers removes them.",
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
 
-		req := &generated.UpdateWebhookRequest{}
-		if webhookUpdateName != "" {
-			req.Name = webhookUpdateName
-		}
-		if len(webhookUpdateActions) > 0 {
-			req.SubscribedActions = webhookUpdateActions
+		headers, err := headerChanges(webhookUpdateHeaders, webhookUpdateClearHeaders)
+		if err != nil {
+			return err
 		}
 
 		if webhookUpdateAllBoards {
-			return updateWebhooksForURL(cmd, webhookUpdateURL, req)
+			return updateWebhooksForURL(cmd, webhookUpdateURL, webhookUpdateAttributes(headers))
 		}
 		if len(args) == 0 {
 			return errors.NewInvalidArgsError("pass WEBHOOK_ID, or --all-boards with --url")
@@ -353,10 +349,9 @@ var webhookUpdateCmd = &cobra.Command{
 
 		webhookID := args[0]
 
-		ac := getSDK()
-		raw, _, err := ac.Webhooks().Update(cmd.Context(), boardID, webhookID, req)
+		raw, err := updateBoardWebhook(cmd, boardID, webhookID, headers)
 		if err != nil {
-			return convertSDKError(err)
+			return err
 		}
 
 		breadcrumbs := []Breadcrumb{
@@ -479,6 +474,7 @@ func init() {
 	// Create
 	webhookCreateCmd.Flags().StringVar(&webhookCreateBoard, "board", "", "Board ID, or several comma-separated (required unless --all-boards)")
 	webhookCreateCmd.Flags().BoolVar(&webhookCreateAllBoards, "all-boards", false, "Create the webhook on every board")
+	webhookCreateCmd.Flags().StringArrayVar(&webhookCreateHeaders, "header", nil, `Extra header sent with every delivery, "Name: value" (repeatable)`)
 	webhookCreateCmd.Flags().StringVar(&webhookCreateName, "name", "", "Webhook name (required)")
 	webhookCreateCmd.Flags().StringVar(&webhookCreateURL, "url", "", "Payload URL (required)")
 	webhookCreateCmd.Flags().StringSliceVar(&webhookCreateActions, "actions", nil, "Subscribed actions (comma-separated: "+strings.Join(validWebhookActions, ", ")+")")
@@ -488,6 +484,8 @@ func init() {
 	webhookUpdateCmd.Flags().StringVar(&webhookUpdateBoard, "board", "", "Board ID (required unless --all-boards)")
 	webhookUpdateCmd.Flags().BoolVar(&webhookUpdateAllBoards, "all-boards", false, "Update every webhook posting to --url")
 	webhookUpdateCmd.Flags().StringVar(&webhookUpdateURL, "url", "", "Payload URL of the webhooks to update (with --all-boards)")
+	webhookUpdateCmd.Flags().StringArrayVar(&webhookUpdateHeaders, "header", nil, `Replace the custom headers with "Name: value" (repeatable)`)
+	webhookUpdateCmd.Flags().BoolVar(&webhookUpdateClearHeaders, "clear-headers", false, "Remove every custom header")
 	webhookUpdateCmd.Flags().StringVar(&webhookUpdateName, "name", "", "Webhook name")
 	webhookUpdateCmd.Flags().StringSliceVar(&webhookUpdateActions, "actions", nil, "Subscribed actions (comma-separated: "+strings.Join(validWebhookActions, ", ")+")")
 	webhookCmd.AddCommand(webhookUpdateCmd)
