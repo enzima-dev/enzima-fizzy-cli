@@ -112,6 +112,22 @@ var (
 		{Header: "Active", Field: "active"},
 	}
 
+	accountWebhookColumns = render.Columns{
+		{Header: "ID", Field: "id"},
+		{Header: "Board", Field: "board.name"},
+		{Header: "Name", Field: "name"},
+		{Header: "URL", Field: "payload_url"},
+		{Header: "Active", Field: "active"},
+	}
+
+	webhookBatchColumns = render.Columns{
+		{Header: "Board", Field: "board"},
+		{Header: "Status", Field: "status"},
+		{Header: "Webhook", Field: "webhook_id"},
+		{Header: "Secret", Field: "signing_secret"},
+		{Header: "Reason", Field: "reason"},
+	}
+
 	webhookDeliveryColumns = render.Columns{
 		{Header: "ID", Field: "id"},
 		{Header: "State", Field: "state"},

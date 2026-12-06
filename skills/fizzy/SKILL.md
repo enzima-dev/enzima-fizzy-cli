@@ -837,6 +837,14 @@ fizzy webhook create --board ID --name "Name" --url "https://..." [--actions car
 fizzy webhook update WEBHOOK_ID --board ID [--name "Name"] [--actions card_closed,...]
 fizzy webhook delete WEBHOOK_ID --board ID
 fizzy webhook reactivate WEBHOOK_ID --board ID    # Reactivate a deactivated webhook
+
+# Same webhook on several boards (each board gets its own webhook and secret;
+# boards already posting to the URL are skipped)
+fizzy webhook create --all-boards --name "Name" --url "https://..." [--actions ...]
+fizzy webhook create --board ID1,ID2 --name "Name" --url "https://..."
+fizzy webhook list --all-boards [--url "https://..."]
+fizzy webhook update --all-boards --url "https://..." [--name "Name"] [--actions ...]
+fizzy webhook delete --all-boards --url "https://..." --yes
 ```
 
 **Supported actions:** `card_assigned`, `card_closed`, `card_postponed`, `card_auto_postponed`, `card_board_changed`, `card_published`, `card_reopened`, `card_sent_back_to_triage`, `card_triaged`, `card_unassigned`, `comment_created`
