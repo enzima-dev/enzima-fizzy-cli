@@ -833,18 +833,22 @@ Webhooks notify external services when events occur on a board. Requires account
 fizzy webhook list --board ID [--page N] [--all]
 fizzy webhook deliveries --board ID WEBHOOK_ID [--page N] [--all]
 fizzy webhook show WEBHOOK_ID --board ID
-fizzy webhook create --board ID --name "Name" --url "https://..." [--actions card_published,card_closed,...]
-fizzy webhook update WEBHOOK_ID --board ID [--name "Name"] [--actions card_closed,...]
+fizzy webhook create --board ID --name "Name" --url "https://..." [--actions card_published,card_closed,...] [--header "Name: value"]
+fizzy webhook update WEBHOOK_ID --board ID [--name "Name"] [--actions card_closed,...] [--header "Name: value" | --clear-headers]
 fizzy webhook delete WEBHOOK_ID --board ID
 fizzy webhook reactivate WEBHOOK_ID --board ID    # Reactivate a deactivated webhook
 
 # Same webhook on several boards (each board gets its own webhook and secret;
 # boards already posting to the URL are skipped)
-fizzy webhook create --all-boards --name "Name" --url "https://..." [--actions ...]
+fizzy webhook create --all-boards --name "Name" --url "https://..." [--actions ...] [--header "Authorization: Bearer TOKEN"]
 fizzy webhook create --board ID1,ID2 --name "Name" --url "https://..."
 fizzy webhook list --all-boards [--url "https://..."]
-fizzy webhook update --all-boards --url "https://..." [--name "Name"] [--actions ...]
+fizzy webhook update --all-boards --url "https://..." [--name "Name"] [--actions ...] [--header "Name: value"... | --clear-headers]
 fizzy webhook delete --all-boards --url "https://..." --yes
+
+# Custom headers (--header, repeatable) go out with every delivery, next to
+# X-Webhook-Signature. Their values are stored encrypted and only shown masked
+# ("Bearer ••••abcd"). --header on update replaces the set; the URL never changes.
 ```
 
 **Supported actions:** `card_assigned`, `card_closed`, `card_postponed`, `card_auto_postponed`, `card_board_changed`, `card_published`, `card_reopened`, `card_sent_back_to_triage`, `card_triaged`, `card_unassigned`, `comment_created`

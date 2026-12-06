@@ -16,9 +16,10 @@ func setupWebhookBatchTest(t *testing.T) (*MockClient, *CommandResult) {
 	SetTestConfig("token", "account", "https://api.example.com")
 	t.Cleanup(func() {
 		resetTest()
-		webhookCreateBoard, webhookCreateName, webhookCreateURL, webhookCreateActions, webhookCreateAllBoards = "", "", "", nil, false
+		webhookCreateBoard, webhookCreateName, webhookCreateURL, webhookCreateActions, webhookCreateAllBoards, webhookCreateHeaders = "", "", "", nil, false, nil
 		webhookListBoard, webhookListAllBoards, webhookListURL = "", false, ""
 		webhookUpdateBoard, webhookUpdateName, webhookUpdateActions, webhookUpdateAllBoards, webhookUpdateURL = "", "", nil, false, ""
+		webhookUpdateHeaders, webhookUpdateClearHeaders = nil, false
 		webhookDeleteBoard, webhookDeleteAllBoards, webhookDeleteURL, webhookDeleteYes = "", false, "", false
 	})
 	return mock, result
@@ -143,36 +144,59 @@ func TestWebhookListAllBoards(t *testing.T) {
 }
 
 func TestWebhookUpdateAllBoards(t *testing.T) {
-	t.Run("updates every webhook for the URL", func(t *testing.T) {
+	t.Run("updates every webhook for the URL in one request", func(t *testing.T) {
 		mock, result := setupWebhookBatchTest(t)
-		mock.GetWithPaginationResponse = accountWebhooks()
+		mock.PatchResponse = &client.APIResponse{StatusCode: 200, Data: []any{
+			map[string]any{"id": "wh-1", "headers": map[string]any{"Authorization": "Bearer ••••1234"}},
+			map[string]any{"id": "wh-2", "headers": map[string]any{"Authorization": "Bearer ••••1234"}},
+		}}
 		webhookUpdateAllBoards, webhookUpdateURL = true, botURL
 		webhookUpdateActions = []string{"card_closed"}
+		webhookUpdateHeaders = []string{"Authorization: Bearer abcdefgh1234"}
 
 		err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil)
 
 		assertExitCode(t, err, 0)
-		if len(mock.PatchCalls) != 2 || mock.PatchCalls[1].Path != "/boards/b2/webhooks/wh-2" {
+		if len(mock.PatchCalls) != 1 || mock.PatchCalls[0].Path != webhookBatchesPath {
 			t.Fatalf("unexpected patches %+v", mock.PatchCalls)
 		}
-		if result.Response.Summary != "2 webhooks" {
+		batch := mock.PatchCalls[0].Body.(map[string]any)["webhook_batch"].(map[string]any)
+		if batch["url"] != botURL || batch["headers"].(map[string]any)["Authorization"] != "Bearer abcdefgh1234" {
+			t.Errorf("unexpected batch %v", batch)
+		}
+		if _, sent := batch["name"]; sent {
+			t.Errorf("expected name to be left out, got %v", batch)
+		}
+		if result.Response.Summary != "2 webhooks updated" {
 			t.Errorf("unexpected summary %q", result.Response.Summary)
+		}
+		row := result.Response.Data.([]any)[0].(map[string]any)
+		if row["header_list"] != "Authorization: Bearer ••••1234" {
+			t.Errorf("unexpected header_list %v", row["header_list"])
 		}
 	})
 
-	t.Run("carries on past a failure", func(t *testing.T) {
+	t.Run("--clear-headers sends an empty object", func(t *testing.T) {
 		mock, _ := setupWebhookBatchTest(t)
-		mock.GetWithPaginationResponse = accountWebhooks()
-		mock.OnError("/boards/b1/webhooks/wh-1", unprocessable)
-		webhookUpdateAllBoards, webhookUpdateURL, webhookUpdateName = true, botURL, "Renamed"
+		mock.PatchResponse = &client.APIResponse{StatusCode: 200, Data: []any{}}
+		webhookUpdateAllBoards, webhookUpdateURL, webhookUpdateClearHeaders = true, botURL, true
 
 		err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil)
 
-		if err == nil {
-			t.Fatal("expected an error")
+		assertExitCode(t, err, 0)
+		batch := mock.PatchCalls[0].Body.(map[string]any)["webhook_batch"].(map[string]any)
+		if headers, ok := batch["headers"].(map[string]any); !ok || len(headers) != 0 {
+			t.Errorf("expected empty headers, got %v", batch["headers"])
 		}
-		if len(mock.PatchCalls) != 2 {
-			t.Errorf("expected both webhooks to be tried, got %d", len(mock.PatchCalls))
+	})
+
+	t.Run("surfaces API errors", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.OnError(webhookBatchesPath, unprocessable)
+		webhookUpdateAllBoards, webhookUpdateURL, webhookUpdateName = true, botURL, "Renamed"
+
+		if err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil); err == nil {
+			t.Fatal("expected an error")
 		}
 	})
 
@@ -183,19 +207,22 @@ func TestWebhookUpdateAllBoards(t *testing.T) {
 		err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil)
 
 		assertExitCode(t, err, errors.ExitInvalidArgs)
-		if len(mock.GetWithPaginationCalls) != 0 {
+		if len(mock.PatchCalls) != 0 {
 			t.Errorf("expected no request")
 		}
 	})
 
-	t.Run("fails when nothing posts to the URL", func(t *testing.T) {
+	t.Run("--header and --clear-headers are exclusive", func(t *testing.T) {
 		mock, _ := setupWebhookBatchTest(t)
-		mock.GetWithPaginationResponse = &client.APIResponse{StatusCode: 200, Data: []any{}}
-		webhookUpdateAllBoards, webhookUpdateURL = true, botURL
+		webhookUpdateAllBoards, webhookUpdateURL, webhookUpdateClearHeaders = true, botURL, true
+		webhookUpdateHeaders = []string{"Authorization: Bearer x"}
 
 		err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil)
 
 		assertExitCode(t, err, errors.ExitInvalidArgs)
+		if len(mock.PatchCalls) != 0 {
+			t.Errorf("expected no request")
+		}
 	})
 
 	t.Run("needs an ID without --all-boards", func(t *testing.T) {
@@ -204,6 +231,125 @@ func TestWebhookUpdateAllBoards(t *testing.T) {
 		err := webhookUpdateCmd.RunE(webhookUpdateCmd, nil)
 
 		assertExitCode(t, err, errors.ExitInvalidArgs)
+	})
+}
+
+func TestWebhookHeaders(t *testing.T) {
+	t.Run("create on one board sends the headers", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.PostResponse = &client.APIResponse{StatusCode: 201, Data: map[string]any{"id": "wh-1", "headers": map[string]any{"Authorization": "Bearer ••••1234"}}}
+		webhookCreateBoard, webhookCreateName, webhookCreateURL = "b1", "Bot", botURL
+		webhookCreateHeaders = []string{"Authorization: Bearer abcdefgh1234", "X-Team: ops, infra"}
+
+		err := webhookCreateCmd.RunE(webhookCreateCmd, nil)
+
+		assertExitCode(t, err, 0)
+		if mock.PostCalls[0].Path != "/boards/b1/webhooks.json" {
+			t.Fatalf("unexpected path %q", mock.PostCalls[0].Path)
+		}
+		headers := mock.PostCalls[0].Body.(map[string]any)["webhook"].(map[string]any)["headers"].(map[string]any)
+		if headers["Authorization"] != "Bearer abcdefgh1234" || headers["X-Team"] != "ops, infra" {
+			t.Errorf("unexpected headers %v", headers)
+		}
+	})
+
+	t.Run("create on every board sends the headers and shows them masked", func(t *testing.T) {
+		mock, result := setupWebhookBatchTest(t)
+		mock.PostResponse = &client.APIResponse{StatusCode: 201, Data: map[string]any{
+			"created": []any{map[string]any{"board": map[string]any{"name": "Ravi"}, "webhook": map[string]any{"id": "wh-1", "headers": map[string]any{"Authorization": "Bearer ••••1234"}}}},
+		}}
+		webhookCreateAllBoards, webhookCreateName, webhookCreateURL = true, "Bot", botURL
+		webhookCreateHeaders = []string{"Authorization: Bearer abcdefgh1234"}
+
+		err := webhookCreateCmd.RunE(webhookCreateCmd, nil)
+
+		assertExitCode(t, err, 0)
+		batch := mock.PostCalls[0].Body.(map[string]any)["webhook_batch"].(map[string]any)
+		if batch["headers"].(map[string]any)["Authorization"] != "Bearer abcdefgh1234" {
+			t.Errorf("unexpected batch %v", batch)
+		}
+		row := result.Response.Data.([]any)[0].(map[string]any)
+		if row["headers"] != "Authorization: Bearer ••••1234" {
+			t.Errorf("unexpected headers column %v", row["headers"])
+		}
+	})
+
+	t.Run("rejects a malformed --header", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		webhookCreateBoard, webhookCreateName, webhookCreateURL = "b1", "Bot", botURL
+		webhookCreateHeaders = []string{"Authorization Bearer x"}
+
+		err := webhookCreateCmd.RunE(webhookCreateCmd, nil)
+
+		assertExitCode(t, err, errors.ExitInvalidArgs)
+		if len(mock.PostCalls) != 0 {
+			t.Errorf("expected no request")
+		}
+	})
+
+	t.Run("update on one board sends the headers", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.PatchResponse = &client.APIResponse{StatusCode: 200, Data: map[string]any{"id": "wh-1"}}
+		webhookUpdateBoard, webhookUpdateName = "b1", "Bot"
+		webhookUpdateHeaders = []string{"Authorization: Bearer abcdefgh1234"}
+
+		err := webhookUpdateCmd.RunE(webhookUpdateCmd, []string{"wh-1"})
+
+		assertExitCode(t, err, 0)
+		if mock.PatchCalls[0].Path != "/boards/b1/webhooks/wh-1.json" {
+			t.Fatalf("unexpected path %q", mock.PatchCalls[0].Path)
+		}
+		webhook := mock.PatchCalls[0].Body.(map[string]any)["webhook"].(map[string]any)
+		if webhook["name"] != "Bot" || webhook["headers"].(map[string]any)["Authorization"] != "Bearer abcdefgh1234" {
+			t.Errorf("unexpected body %v", webhook)
+		}
+	})
+
+	t.Run("update on one board surfaces API errors", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.OnError("/boards/b1/webhooks/wh-1.json", unprocessable)
+		webhookUpdateBoard, webhookUpdateClearHeaders = "b1", true
+
+		if err := webhookUpdateCmd.RunE(webhookUpdateCmd, []string{"wh-1"}); err == nil {
+			t.Fatal("expected an error")
+		}
+	})
+
+	t.Run("create on one board surfaces API errors", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.OnError("/boards/b1/webhooks.json", unprocessable)
+		webhookCreateBoard, webhookCreateName, webhookCreateURL = "b1", "Bot", botURL
+		webhookCreateHeaders = []string{"Host: x"}
+
+		if err := webhookCreateCmd.RunE(webhookCreateCmd, nil); err == nil {
+			t.Fatal("expected an error")
+		}
+	})
+
+	t.Run("create on one board without headers surfaces API errors", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.PostError = unprocessable
+		webhookCreateBoard, webhookCreateName, webhookCreateURL = "b1", "Bot", botURL
+
+		if err := webhookCreateCmd.RunE(webhookCreateCmd, nil); err == nil {
+			t.Fatal("expected an error")
+		}
+	})
+
+	t.Run("list shows the masked headers", func(t *testing.T) {
+		mock, result := setupWebhookBatchTest(t)
+		mock.GetWithPaginationResponse = &client.APIResponse{StatusCode: 200, Data: []any{
+			map[string]any{"id": "wh-1", "headers": map[string]any{"X-B": "••••", "Authorization": "Bearer ••••1234"}},
+		}}
+		webhookListAllBoards = true
+
+		err := webhookListCmd.RunE(webhookListCmd, nil)
+
+		assertExitCode(t, err, 0)
+		row := result.Response.Data.([]any)[0].(map[string]any)
+		if row["header_list"] != "Authorization: Bearer ••••1234; X-B: ••••" {
+			t.Errorf("unexpected header_list %v", row["header_list"])
+		}
 	})
 }
 
@@ -219,6 +365,16 @@ func TestWebhookDeleteAllBoards(t *testing.T) {
 		if len(mock.DeleteCalls) != 2 || mock.DeleteCalls[0].Path != "/boards/b1/webhooks/wh-1" {
 			t.Fatalf("unexpected deletes %+v", mock.DeleteCalls)
 		}
+	})
+
+	t.Run("fails when nothing posts to the URL", func(t *testing.T) {
+		mock, _ := setupWebhookBatchTest(t)
+		mock.GetWithPaginationResponse = &client.APIResponse{StatusCode: 200, Data: []any{}}
+		webhookDeleteAllBoards, webhookDeleteURL, webhookDeleteYes = true, botURL, true
+
+		err := webhookDeleteCmd.RunE(webhookDeleteCmd, nil)
+
+		assertExitCode(t, err, errors.ExitInvalidArgs)
 	})
 
 	t.Run("asks for --yes", func(t *testing.T) {
