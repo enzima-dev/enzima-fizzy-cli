@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/basecamp/fizzy-cli/internal/errors"
+
 	"github.com/basecamp/fizzy-sdk/go/pkg/generated"
 	"github.com/spf13/cobra"
 )
@@ -25,21 +27,31 @@ var validWebhookActions = []string{
 var webhookCmd = &cobra.Command{
 	Use:   "webhook",
 	Short: "Manage webhooks",
-	Long:  "Commands for managing webhooks on a board. Requires account admin access.",
+	Long:  "Commands for managing webhooks on a board, or on several boards at once with --all-boards. Requires account admin access.",
 }
 
 // Webhook list flags
 var webhookListBoard string
 var webhookListPage int
 var webhookListAll bool
+var webhookListAllBoards bool
+var webhookListURL string
 
 var webhookListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List webhooks for a board",
-	Long:  "Lists all webhooks configured on a board.",
+	Long:  "Lists all webhooks configured on a board. With --all-boards, lists the webhooks of every board, optionally only those posting to --url.",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
+		}
+		if webhookListAllBoards {
+			webhooks, err := listAccountWebhooks(cmd, webhookListURL)
+			if err != nil {
+				return err
+			}
+			printList(webhooks, accountWebhookColumns, fmt.Sprintf("%d webhooks", len(webhooks)), nil)
+			return nil
 		}
 		if err := checkLimitAll(webhookListAll); err != nil {
 			return err
@@ -239,17 +251,18 @@ var webhookCreateBoard string
 var webhookCreateName string
 var webhookCreateURL string
 var webhookCreateActions []string
+var webhookCreateAllBoards bool
 
 var webhookCreateCmd = &cobra.Command{
 	Use:   "create",
 	Short: "Create a webhook",
-	Long:  "Creates a new webhook on a board.\n\nSupported actions: " + strings.Join(validWebhookActions, ", "),
+	Long:  "Creates a new webhook on a board. Pass several boards to --board (comma-separated) or --all-boards to create the same webhook on each of them; boards that already post to the URL are skipped.\n\nSupported actions: " + strings.Join(validWebhookActions, ", "),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
 
-		boardID, err := requireBoard(webhookCreateBoard)
+		boards, err := selectBoards(webhookCreateBoard, webhookCreateAllBoards)
 		if err != nil {
 			return err
 		}
@@ -260,6 +273,11 @@ var webhookCreateCmd = &cobra.Command{
 		if webhookCreateURL == "" {
 			return newRequiredFlagError("url")
 		}
+
+		if boards.many() {
+			return createWebhookBatch(cmd, boards)
+		}
+		boardID := boards.ids[0]
 
 		ac := getSDK()
 		req := &generated.CreateWebhookRequest{
@@ -300,23 +318,18 @@ var webhookCreateCmd = &cobra.Command{
 var webhookUpdateBoard string
 var webhookUpdateName string
 var webhookUpdateActions []string
+var webhookUpdateAllBoards bool
+var webhookUpdateURL string
 
 var webhookUpdateCmd = &cobra.Command{
-	Use:   "update WEBHOOK_ID",
+	Use:   "update [WEBHOOK_ID]",
 	Short: "Update a webhook",
-	Long:  "Updates an existing webhook. Note: URL is immutable after creation.",
-	Args:  cobra.ExactArgs(1),
+	Long:  "Updates an existing webhook. Note: URL is immutable after creation. With --all-boards --url, updates every webhook posting to that URL.",
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
 		}
-
-		boardID, err := requireBoard(webhookUpdateBoard)
-		if err != nil {
-			return err
-		}
-
-		webhookID := args[0]
 
 		req := &generated.UpdateWebhookRequest{}
 		if webhookUpdateName != "" {
@@ -325,6 +338,20 @@ var webhookUpdateCmd = &cobra.Command{
 		if len(webhookUpdateActions) > 0 {
 			req.SubscribedActions = webhookUpdateActions
 		}
+
+		if webhookUpdateAllBoards {
+			return updateWebhooksForURL(cmd, webhookUpdateURL, req)
+		}
+		if len(args) == 0 {
+			return errors.NewInvalidArgsError("pass WEBHOOK_ID, or --all-boards with --url")
+		}
+
+		boardID, err := requireBoard(webhookUpdateBoard)
+		if err != nil {
+			return err
+		}
+
+		webhookID := args[0]
 
 		ac := getSDK()
 		raw, _, err := ac.Webhooks().Update(cmd.Context(), boardID, webhookID, req)
@@ -344,15 +371,25 @@ var webhookUpdateCmd = &cobra.Command{
 
 // Webhook delete
 var webhookDeleteBoard string
+var webhookDeleteAllBoards bool
+var webhookDeleteURL string
+var webhookDeleteYes bool
 
 var webhookDeleteCmd = &cobra.Command{
-	Use:   "delete WEBHOOK_ID",
+	Use:   "delete [WEBHOOK_ID]",
 	Short: "Delete a webhook",
-	Long:  "Deletes a webhook from a board.",
-	Args:  cobra.ExactArgs(1),
+	Long:  "Deletes a webhook from a board. With --all-boards --url --yes, deletes every webhook posting to that URL.",
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := requireAuthAndAccount(); err != nil {
 			return err
+		}
+
+		if webhookDeleteAllBoards {
+			return deleteWebhooksForURL(cmd, webhookDeleteURL, webhookDeleteYes)
+		}
+		if len(args) == 0 {
+			return errors.NewInvalidArgsError("pass WEBHOOK_ID, or --all-boards with --url")
 		}
 
 		boardID, err := requireBoard(webhookDeleteBoard)
@@ -425,6 +462,8 @@ func init() {
 	webhookListCmd.Flags().StringVar(&webhookListBoard, "board", "", "Board ID (required)")
 	webhookListCmd.Flags().IntVar(&webhookListPage, "page", 0, "Page number")
 	webhookListCmd.Flags().BoolVar(&webhookListAll, "all", false, "Fetch all pages")
+	webhookListCmd.Flags().BoolVar(&webhookListAllBoards, "all-boards", false, "List the webhooks of every board")
+	webhookListCmd.Flags().StringVar(&webhookListURL, "url", "", "With --all-boards, only webhooks posting to this URL")
 	webhookCmd.AddCommand(webhookListCmd)
 
 	// Deliveries
@@ -438,20 +477,26 @@ func init() {
 	webhookCmd.AddCommand(webhookShowCmd)
 
 	// Create
-	webhookCreateCmd.Flags().StringVar(&webhookCreateBoard, "board", "", "Board ID (required)")
+	webhookCreateCmd.Flags().StringVar(&webhookCreateBoard, "board", "", "Board ID, or several comma-separated (required unless --all-boards)")
+	webhookCreateCmd.Flags().BoolVar(&webhookCreateAllBoards, "all-boards", false, "Create the webhook on every board")
 	webhookCreateCmd.Flags().StringVar(&webhookCreateName, "name", "", "Webhook name (required)")
 	webhookCreateCmd.Flags().StringVar(&webhookCreateURL, "url", "", "Payload URL (required)")
 	webhookCreateCmd.Flags().StringSliceVar(&webhookCreateActions, "actions", nil, "Subscribed actions (comma-separated: "+strings.Join(validWebhookActions, ", ")+")")
 	webhookCmd.AddCommand(webhookCreateCmd)
 
 	// Update
-	webhookUpdateCmd.Flags().StringVar(&webhookUpdateBoard, "board", "", "Board ID (required)")
+	webhookUpdateCmd.Flags().StringVar(&webhookUpdateBoard, "board", "", "Board ID (required unless --all-boards)")
+	webhookUpdateCmd.Flags().BoolVar(&webhookUpdateAllBoards, "all-boards", false, "Update every webhook posting to --url")
+	webhookUpdateCmd.Flags().StringVar(&webhookUpdateURL, "url", "", "Payload URL of the webhooks to update (with --all-boards)")
 	webhookUpdateCmd.Flags().StringVar(&webhookUpdateName, "name", "", "Webhook name")
 	webhookUpdateCmd.Flags().StringSliceVar(&webhookUpdateActions, "actions", nil, "Subscribed actions (comma-separated: "+strings.Join(validWebhookActions, ", ")+")")
 	webhookCmd.AddCommand(webhookUpdateCmd)
 
 	// Delete
-	webhookDeleteCmd.Flags().StringVar(&webhookDeleteBoard, "board", "", "Board ID (required)")
+	webhookDeleteCmd.Flags().StringVar(&webhookDeleteBoard, "board", "", "Board ID (required unless --all-boards)")
+	webhookDeleteCmd.Flags().BoolVar(&webhookDeleteAllBoards, "all-boards", false, "Delete every webhook posting to --url")
+	webhookDeleteCmd.Flags().StringVar(&webhookDeleteURL, "url", "", "Payload URL of the webhooks to delete (with --all-boards)")
+	webhookDeleteCmd.Flags().BoolVar(&webhookDeleteYes, "yes", false, "Confirm a bulk delete")
 	webhookCmd.AddCommand(webhookDeleteCmd)
 
 	// Reactivate

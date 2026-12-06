@@ -29,7 +29,10 @@ ARG fizzy token help 00 [command]
 ARG fizzy upload help 00 [command]
 ARG fizzy user help 00 [command]
 ARG fizzy wave help 00 [command]
+ARG fizzy webhook delete 00 [WEBHOOK_ID]
 ARG fizzy webhook help 00 [command]
+ARG fizzy webhook rm 00 [WEBHOOK_ID]
+ARG fizzy webhook update 00 [WEBHOOK_ID]
 CMD fizzy
 CMD fizzy account
 CMD fizzy account entropy
@@ -3743,6 +3746,7 @@ FLAG fizzy webhook --token type=string
 FLAG fizzy webhook --verbose type=bool
 FLAG fizzy webhook create --actions type=stringSlice
 FLAG fizzy webhook create --agent type=bool
+FLAG fizzy webhook create --all-boards type=bool
 FLAG fizzy webhook create --api-url type=string
 FLAG fizzy webhook create --board type=string
 FLAG fizzy webhook create --count type=bool
@@ -3760,6 +3764,7 @@ FLAG fizzy webhook create --token type=string
 FLAG fizzy webhook create --url type=string
 FLAG fizzy webhook create --verbose type=bool
 FLAG fizzy webhook delete --agent type=bool
+FLAG fizzy webhook delete --all-boards type=bool
 FLAG fizzy webhook delete --api-url type=string
 FLAG fizzy webhook delete --board type=string
 FLAG fizzy webhook delete --count type=bool
@@ -3773,7 +3778,9 @@ FLAG fizzy webhook delete --profile type=string
 FLAG fizzy webhook delete --quiet type=bool
 FLAG fizzy webhook delete --styled type=bool
 FLAG fizzy webhook delete --token type=string
+FLAG fizzy webhook delete --url type=string
 FLAG fizzy webhook delete --verbose type=bool
+FLAG fizzy webhook delete --yes type=bool
 FLAG fizzy webhook deliveries --agent type=bool
 FLAG fizzy webhook deliveries --all type=bool
 FLAG fizzy webhook deliveries --api-url type=string
@@ -3807,6 +3814,7 @@ FLAG fizzy webhook help --token type=string
 FLAG fizzy webhook help --verbose type=bool
 FLAG fizzy webhook list --agent type=bool
 FLAG fizzy webhook list --all type=bool
+FLAG fizzy webhook list --all-boards type=bool
 FLAG fizzy webhook list --api-url type=string
 FLAG fizzy webhook list --board type=string
 FLAG fizzy webhook list --count type=bool
@@ -3821,9 +3829,11 @@ FLAG fizzy webhook list --profile type=string
 FLAG fizzy webhook list --quiet type=bool
 FLAG fizzy webhook list --styled type=bool
 FLAG fizzy webhook list --token type=string
+FLAG fizzy webhook list --url type=string
 FLAG fizzy webhook list --verbose type=bool
 FLAG fizzy webhook ls --agent type=bool
 FLAG fizzy webhook ls --all type=bool
+FLAG fizzy webhook ls --all-boards type=bool
 FLAG fizzy webhook ls --api-url type=string
 FLAG fizzy webhook ls --board type=string
 FLAG fizzy webhook ls --count type=bool
@@ -3838,6 +3848,7 @@ FLAG fizzy webhook ls --profile type=string
 FLAG fizzy webhook ls --quiet type=bool
 FLAG fizzy webhook ls --styled type=bool
 FLAG fizzy webhook ls --token type=string
+FLAG fizzy webhook ls --url type=string
 FLAG fizzy webhook ls --verbose type=bool
 FLAG fizzy webhook reactivate --agent type=bool
 FLAG fizzy webhook reactivate --api-url type=string
@@ -3855,6 +3866,7 @@ FLAG fizzy webhook reactivate --styled type=bool
 FLAG fizzy webhook reactivate --token type=string
 FLAG fizzy webhook reactivate --verbose type=bool
 FLAG fizzy webhook rm --agent type=bool
+FLAG fizzy webhook rm --all-boards type=bool
 FLAG fizzy webhook rm --api-url type=string
 FLAG fizzy webhook rm --board type=string
 FLAG fizzy webhook rm --count type=bool
@@ -3868,7 +3880,9 @@ FLAG fizzy webhook rm --profile type=string
 FLAG fizzy webhook rm --quiet type=bool
 FLAG fizzy webhook rm --styled type=bool
 FLAG fizzy webhook rm --token type=string
+FLAG fizzy webhook rm --url type=string
 FLAG fizzy webhook rm --verbose type=bool
+FLAG fizzy webhook rm --yes type=bool
 FLAG fizzy webhook show --agent type=bool
 FLAG fizzy webhook show --api-url type=string
 FLAG fizzy webhook show --board type=string
@@ -3886,6 +3900,7 @@ FLAG fizzy webhook show --token type=string
 FLAG fizzy webhook show --verbose type=bool
 FLAG fizzy webhook update --actions type=stringSlice
 FLAG fizzy webhook update --agent type=bool
+FLAG fizzy webhook update --all-boards type=bool
 FLAG fizzy webhook update --api-url type=string
 FLAG fizzy webhook update --board type=string
 FLAG fizzy webhook update --count type=bool
@@ -3900,6 +3915,7 @@ FLAG fizzy webhook update --profile type=string
 FLAG fizzy webhook update --quiet type=bool
 FLAG fizzy webhook update --styled type=bool
 FLAG fizzy webhook update --token type=string
+FLAG fizzy webhook update --url type=string
 FLAG fizzy webhook update --verbose type=bool
 FLAG fizzy webhook view --agent type=bool
 FLAG fizzy webhook view --api-url type=string
